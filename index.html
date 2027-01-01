@@ -110,6 +110,10 @@ h1{margin:0;font-size:24px;line-height:1.2;font-weight:700}
 .nitem{padding:10px 14px;background:var(--card);border:1px solid var(--line);border-radius:12px;display:flex;flex-direction:column;gap:4px}
 .nhead{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px;font-weight:600;color:var(--muted)}
 .nhead button{background:none;border:0;min-height:44px;margin:-10px -6px -10px 0;padding:0 6px;font-size:14px;text-decoration:underline;color:var(--accent-ink)}
+.nfull{color:var(--amber-ink);background:var(--amber-bg);border-radius:12px;padding:10px 14px;font-size:14px;line-height:1.45}
+#notewarn:empty{display:none}
+.nhead button.warn{color:var(--danger);font-weight:700}
+.nitem.gone .ntext{text-decoration:line-through;color:var(--muted)}
 .ntext{font-size:15px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
 .wrow{display:flex;flex-direction:column;gap:10px;padding:14px 16px;background:var(--card);border:1px solid var(--line);border-radius:16px}
 .wwarn{font-size:14px;line-height:1.45;color:var(--danger)}
@@ -120,11 +124,11 @@ h1{margin:0;font-size:24px;line-height:1.2;font-weight:700}
 <div id="app"></div>
 <div id="toast" class="toast hidden"></div>
 
-<script src="core.js?v=r25"></script>
-<script src="config.js?v=r25"></script>
-<script src="auth.js?v=r25"></script>
-<script src="api.js?v=r25"></script>
-<script>if (/[?&]mock=1/.test(location.search)) document.write('<script src="mock.js?v=r25"><\/script>');</script>
+<script src="core.js?v=r27"></script>
+<script src="config.js?v=r27"></script>
+<script src="auth.js?v=r27"></script>
+<script src="api.js?v=r27"></script>
+<script>if (/[?&]mock=1/.test(location.search)) document.write('<script src="mock.js?v=r27"><\/script>');</script>
 <script>
 (function () {
   var m = /[?&]mock=1/.test(location.search) ? WNMock.create() : null;
@@ -354,6 +358,17 @@ h1{margin:0;font-size:24px;line-height:1.2;font-weight:700}
     var shown = prop === 'time' && en.time.length === 4 ? '0' + en.time : en[prop];
     if (value !== shown) { en[prop] = value; e.noteDirty = true; e.v.note = WN.buildNotes(e.entries); }
   }
+  // เตือนเมื่อช่องหมายเหตุใช้ไปตั้งแต่ 80% ของที่ช่องใน Sheets รับได้ (50,000 ตัวอักษร)
+  var NOTE_MAX = 50000, NOTE_WARN = 40000;
+  function noteWarn() {
+    var v = S.edit.v, add = String(v.newNote || '').trim().length;
+    var len = String(v.note || '').trim().length + (add ? add + 21 : 0); // 21 = หัววันเวลาและบรรทัดคั่น
+    if (len < NOTE_WARN) return '';
+    var over = len > NOTE_MAX;
+    return '<div class="' + (over ? 'err' : 'nfull') + '" role="status">' +
+      (over ? 'หมายเหตุยาวเกินที่บันทึกได้ ' : 'หมายเหตุใช้ไป ' + Math.floor(len * 100 / NOTE_MAX) + '% แล้ว ') +
+      '(' + len.toLocaleString('en-US') + ' / 50,000 ตัวอักษร) ย่อหรือลบบันทึกเก่าที่ไม่ใช้แล้ว</div>';
+  }
   // หมายเหตุในฟอร์ม: ช่องจดรอบใหม่ + บันทึกเก่าเรียงใหม่สุดก่อน กด "แก้ไข" เพื่อแก้ (ลบข้อความจนว่าง = ลบบันทึกนั้น)
   function notesView() {
     var e = S.edit;
@@ -361,6 +376,7 @@ h1{margin:0;font-size:24px;line-height:1.2;font-weight:700}
     var h = '<label class="f"><span>บันทึกรอบนี้</span><textarea data-f="newNote" class="grow" rows="3" placeholder="' + (e.customWhen ? 'บันทึก…' : 'ใส่วันและเวลาให้เองเมื่อกดบันทึก') + '">' + esc(e.v.newNote || '') + '</textarea></label>' +
       (e.customWhen ? noteWhen('new', e.v.newDate, e.v.newTime) : '') +
       '<button type="button" data-act="notewhen" style="align-self:flex-start;margin-top:-10px;background:none;border:0;padding:0;min-height:44px;font-size:14px;text-decoration:underline;color:var(--accent-ink)">' + (e.customWhen ? 'ใช้เวลาตอนกดบันทึก' : 'ระบุวันและเวลาเอง') + '</button>';
+    h += '<div id="notewarn">' + noteWarn() + '</div>';
     if (!e.entries.length) return h;
     h += '<div class="f"><span>บันทึกก่อนหน้า</span><div class="nlist">';
     var order = WN.sortNotes(e.entries.map(function (x, j) { return { date: x.date, time: x.time, i: j }; })).reverse();
@@ -371,8 +387,14 @@ h1{margin:0;font-size:24px;line-height:1.2;font-weight:700}
         var x = d && Core.pod(e.v.opDate, new Date(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
         head = n.date + ' ' + n.time + (x && x.kind === 'pod' ? ' · POD ' + x.n : '');
       }
-      h += '<div class="nitem"><div class="nhead"><span>' + esc(head) + '</span>' +
-        (e.editing[i] ? '' : '<button type="button" data-act="editnote" data-i="' + i + '">แก้ไข</button>') + '</div>' +
+      var nb = function (act, label, cls) { return '<button type="button" data-act="' + act + '" data-i="' + i + '"' + (cls ? ' class="' + cls + '"' : '') + '>' + label + '</button>'; };
+      if (n.removed) { // ยังไม่ลบจริงจนกว่าจะกดบันทึก
+        h += '<div class="nitem gone"><div class="nhead"><span>' + esc(head) + ' · จะลบเมื่อกดบันทึก</span>' + nb('undelnote', 'เลิกลบ') + '</div><div class="ntext">' + esc(n.text) + '</div></div>';
+        return;
+      }
+      h += '<div class="nitem"><div class="nhead"><span>' + esc(head) + '</span><div class="row" style="gap:12px;flex:none">' +
+        (e.editing[i] ? '' : nb('editnote', 'แก้ไข')) +
+        (e.confirmDel === i ? nb('delnote', 'ยืนยันลบ?', 'warn') : nb('delnote', 'ลบ')) + '</div></div>' +
         (e.editing[i] ? noteWhen(i, n.date, n.time) + '<div class="f"><textarea data-n="' + i + '" class="grow" aria-label="แก้บันทึก ' + esc(head) + '">' + esc(n.text) + '</textarea></div>'
           : '<div class="ntext">' + esc(n.text) + '</div>') + '</div>';
     });
@@ -500,7 +522,7 @@ h1{margin:0;font-size:24px;line-height:1.2;font-weight:700}
     // บันทึกที่แก้แล้ว: ตรวจวันเวลาและแปลงเป็น d/m/yyyy ก่อนประกอบช่องหมายเหตุ
     if (e.noteDirty) {
       var badNote = e.entries.some(function (en) {
-        if (!String(en.text).trim() || (!en.date && !en.time)) return false;
+        if (en.removed || !String(en.text).trim() || (!en.date && !en.time)) return false;
         var d = Core.parseDate(en.date);
         if (!d || !en.time) return true;
         en.date = Core.formatDMY(d); return false;
@@ -738,7 +760,7 @@ h1{margin:0;font-size:24px;line-height:1.2;font-weight:700}
   app.addEventListener('input', function (ev) {
     if (S.view === 'form' && ev.target.getAttribute && (ev.target.getAttribute('data-f') || ev.target.getAttribute('data-n') || ev.target.getAttribute('data-nd') || ev.target.getAttribute('data-nt'))) {
       clearTimeout(draftTimer);
-      draftTimer = setTimeout(function () { if (S.view === 'form' && S.edit) { readForm(); draftSave(); } }, 400);
+      draftTimer = setTimeout(function () { if (S.view === 'form' && S.edit) { readForm(); draftSave(); var w = document.getElementById('notewarn'); if (w) w.innerHTML = noteWarn(); } }, 400);
     }
     var rk = ev.target.getAttribute && ev.target.getAttribute('data-r');
     if (rk && S.rot) { if (ev.target.type !== 'checkbox') S.rot[rk] = ev.target.value; return; }
@@ -895,6 +917,16 @@ h1{margin:0;font-size:24px;line-height:1.2;font-weight:700}
     }
     else if (act === 'draftdrop') { draftClear(); S.draft = null; render(); }
     else if (act === 'editnote') { readForm(); S.edit.editing[b.getAttribute('data-i')] = true; render(); }
+    else if (act === 'delnote' || act === 'undelnote') {
+      readForm();
+      var di = +b.getAttribute('data-i');
+      if (act === 'delnote' && S.edit.confirmDel !== di) S.edit.confirmDel = di; // แตะครั้งแรกเป็นการถามยืนยัน
+      else {
+        S.edit.entries[di].removed = act === 'delnote'; delete S.edit.editing[di]; S.edit.confirmDel = null;
+        S.edit.noteDirty = true; S.edit.v.note = WN.buildNotes(S.edit.entries); draftSave();
+      }
+      render();
+    }
     else if (act === 'notewhen') {
       readForm(); S.edit.customWhen = !S.edit.customWhen;
       if (S.edit.customWhen && !S.edit.v.newDate) { var now = WN.noteStamp().split(' '); S.edit.v.newDate = now[0]; S.edit.v.newTime = now[1]; }

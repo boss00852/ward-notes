@@ -103,7 +103,7 @@
   function sortNotes(list) { return list.slice().sort(function (a, b) { return noteKey(a) - noteKey(b); }); }
   // บันทึกที่ลบข้อความจนว่างจะถูกตัดออก
   function buildNotes(list) {
-    return sortNotes(list.filter(function (e) { return String(e.text || '').trim(); })).map(formatNote).join('\n\n');
+    return sortNotes(list.filter(function (e) { return !e.removed && String(e.text || '').trim(); })).map(formatNote).join('\n\n');
   }
   // เพิ่มบันทึกใหม่ (ย้อนหลังจะแทรกตามเวลา) ถ้าบันทึกเดียวกันมีอยู่แล้ว (กดบันทึกซ้ำหลังเน็ตหลุด) ไม่ต่อซ้ำ
   function appendNote(cur, entry) {
