@@ -76,6 +76,39 @@
   }
   var Core = { parseDate: parseDate, formatDMY: formatDMY, todayDMY: todayDMY, dateChange: dateChange, toISO: toISO, fromISO: fromISO, todayUTC: todayUTC, todayISO: todayISO, pod: pod };
 
+  /* ---------- บันทึกรายวันในช่องหมายเหตุ ---------- */
+  // เก็บในช่องเดียว เรียงเก่า -> ใหม่ แต่ละบันทึกขึ้นต้นด้วย "[d/m/yyyy HH:MM] " ข้อความก่อนบันทึกแรก = บันทึกเดิม (ไม่มีวันที่)
+  var NOTE_HEAD = /^\[(\d{1,2}\/\d{1,2}\/\d{4}) (\d{1,2}:\d{2})\] ?(.*)$/;
+  function noteStamp(now) { now = now || new Date(); return todayDMY(now) + ' ' + pad(now.getHours()) + ':' + pad(now.getMinutes()); }
+  function parseNotes(str) {
+    var out = [], cur = null;
+    String(str == null ? '' : str).replace(/\r\n?/g, '\n').split('\n').forEach(function (line) {
+      var m = NOTE_HEAD.exec(line);
+      if (m) { cur = { date: m[1], time: m[2], lines: [m[3]] }; out.push(cur); return; }
+      if (!cur) { cur = { date: '', time: '', lines: [] }; out.push(cur); }
+      cur.lines.push(line);
+    });
+    return out.map(function (e) { return { date: e.date, time: e.time, text: e.lines.join('\n').trim() }; })
+      .filter(function (e) { return e.date || e.text; });
+  }
+  function formatNote(e) {
+    var t = String(e.text || '').trim();
+    return e.date ? '[' + e.date + ' ' + e.time + '] ' + t : t;
+  }
+  // บันทึกที่ลบข้อความจนว่างจะถูกตัดออก
+  function buildNotes(list) {
+    return list.filter(function (e) { return String(e.text || '').trim(); }).map(formatNote).join('\n\n');
+  }
+  // ต่อท้ายบันทึกใหม่ ถ้าบันทึกเดียวกันอยู่ท้ายแล้ว (กดบันทึกซ้ำหลังเน็ตหลุด) ไม่ต่อซ้ำ
+  function appendNote(cur, entry) {
+    cur = String(cur == null ? '' : cur).trim();
+    entry = String(entry == null ? '' : entry).trim();
+    if (!entry) return cur;
+    if (!cur) return entry;
+    if (cur === entry || cur.slice(-(entry.length + 1)) === '\n' + entry) return cur;
+    return cur + '\n\n' + entry;
+  }
+
   /* ---------- หัวคอลัมน์ ---------- */
   var HEADER_KEYS = {
     'สถานะ': 'status', 'หมายเหตุ': 'note',
@@ -337,7 +370,7 @@
   }
 
   return {
-    Core: Core, HEADER_KEYS: HEADER_KEYS, FIELD_LABELS: FIELD_LABELS, headerKey: headerKey, CONTENT_KEYS: CONTENT_KEYS, OTHER_WARD: OTHER_WARD,
+    Core: Core, noteStamp: noteStamp, parseNotes: parseNotes, formatNote: formatNote, buildNotes: buildNotes, appendNote: appendNote, HEADER_KEYS: HEADER_KEYS, FIELD_LABELS: FIELD_LABELS, headerKey: headerKey, CONTENT_KEYS: CONTENT_KEYS, OTHER_WARD: OTHER_WARD,
     normHeader: normHeader, columnKeys: columnKeys, sameName: sameName, normalizeNames: normalizeNames,
     normalizeWards: normalizeWards, checkWardName: checkWardName, checkStaffName: checkStaffName, dropStaffHeader: dropStaffHeader,
     wardUsage: wardUsage, matchIndexes: matchIndexes, extractSheetId: extractSheetId,

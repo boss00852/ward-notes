@@ -145,12 +145,13 @@
   }
 
   /* ---------- บันทึกคนไข้ ---------- */
-  // payload: { rotationId, row (null = เพิ่มใหม่), expectHn, expectName, fields }
+  // payload: { rotationId, row (null = เพิ่มใหม่), expectHn, expectName, expectNote, fields, appendNote }
   function savePatient(payload) {
     var t0 = env.now();
     payload = payload || {};
     var e = entryFor(payload.rotationId), sid = e.sheetId;
-    var fields = payload.fields || {};
+    var fields = Object.assign({}, payload.fields || {});
+    var entry = cell(payload.appendNote);
     var row = payload.row ? Number(payload.row) : null;
     if (row !== null && (row < 2 || row !== Math.floor(row))) return Promise.reject(new Error('ไม่พบแถวนี้แล้ว กรุณารีเฟรชแล้วลองใหม่'));
 
@@ -161,12 +162,23 @@
       if (!keys.some(Boolean)) throw new Error('ไม่พบหัวคอลัมน์ในแท็บ ' + MAIN);
       // ช่องที่มีค่าแต่ไม่มีคอลัมน์รองรับ = ห้ามบันทึกแบบเงียบๆ (เดิมข้ามไปแล้วขึ้นว่า "บันทึกแล้ว" ทั้งที่ไม่ได้เขียน)
       var missing = Object.keys(fields).filter(function (k) { return cell(fields[k]) !== '' && keys.indexOf(k) < 0; });
+      if (entry && keys.indexOf('note') < 0 && missing.indexOf('note') < 0) missing.push('note');
       if (missing.length) {
         throw new Error('ไม่ได้บันทึก: ไม่พบคอลัมน์ ' + missing.map(function (k) { return '"' + (C.FIELD_LABELS[k] || k) + '"'; }).join(', ') +
           ' ในหัวตาราง Main (ตรวจชื่อหัวคอลัมน์ใน Sheets)');
       }
+      var cur = (row !== null && vr[1] && vr[1][0]) || [];
+      // หมายเหตุ: บันทึกใหม่ต่อท้ายค่าล่าสุดใน sheet ส่วนการแก้บันทึกเก่าต้องแน่ใจว่าช่องยังไม่ถูกแก้จากที่อื่น
+      var editedNote = Object.prototype.hasOwnProperty.call(fields, 'note');
+      var nowNote = cell(cur[keys.indexOf('note')]);
+      if (entry) fields.note = C.appendNote(editedNote ? fields.note : nowNote, entry);
+      if (editedNote && row !== null && payload.expectNote !== undefined && keys.indexOf('note') >= 0 &&
+        nowNote !== cell(payload.expectNote) && nowNote !== cell(fields.note)) {
+        throw new Error('ไม่ได้บันทึก: หมายเหตุใน sheet ถูกแก้จากที่อื่น คัดลอกข้อความที่แก้ไว้ แล้วกลับไปรีเฟรชก่อนแก้ใหม่');
+      }
+      if (cell(fields.note).length > 50000) throw new Error('ไม่ได้บันทึก: หมายเหตุยาวเกิน 50,000 ตัวอักษรที่ช่องใน Sheets รับได้');
+      var note = Object.prototype.hasOwnProperty.call(fields, 'note') ? fields.note : undefined;
       if (row !== null) {
-        var cur = (vr[1] && vr[1][0]) || [];
         var guards = { hn: payload.expectHn, name: payload.expectName };
         Object.keys(guards).forEach(function (k) {
           var col = keys.indexOf(k);
@@ -184,7 +196,7 @@
           var ok = !resps.length || resps.every(function (r, i) {
             return sameAsSent(data[i].values, r && r.updatedData ? r.updatedData.values || [[]] : null);
           });
-          return { row: row, ms: env.now() - t0, mismatch: !ok };
+          return { row: row, note: note, ms: env.now() - t0, mismatch: !ok };
         });
       }
       // แถวใหม่: ต่อท้ายตาราง (Sheets หาแถวว่างถัดไปให้เอง)
@@ -196,7 +208,7 @@
         var m = /!\$?[A-Z]+\$?(\d+)/.exec((res.updates && res.updates.updatedRange) || '');
         if (!m) throw new Error('บันทึกแล้วแต่ไม่ทราบเลขแถว กรุณารีเฟรช');
         var back = res.updates && res.updates.updatedData && res.updates.updatedData.values;
-        return { row: Number(m[1]), ms: env.now() - t0, mismatch: !sameAsSent([arr], back ? [back[0] || []] : null) };
+        return { row: Number(m[1]), note: note, ms: env.now() - t0, mismatch: !sameAsSent([arr], back ? [back[0] || []] : null) };
       });
     });
   }
