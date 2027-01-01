@@ -124,11 +124,11 @@ h1{margin:0;font-size:24px;line-height:1.2;font-weight:700}
 <div id="app"></div>
 <div id="toast" class="toast hidden"></div>
 
-<script src="core.js?v=r28"></script>
-<script src="config.js?v=r28"></script>
-<script src="auth.js?v=r28"></script>
-<script src="api.js?v=r28"></script>
-<script>if (/[?&]mock=1/.test(location.search)) document.write('<script src="mock.js?v=r28"><\/script>');</script>
+<script src="core.js?v=r29"></script>
+<script src="config.js?v=r29"></script>
+<script src="auth.js?v=r29"></script>
+<script src="api.js?v=r29"></script>
+<script>if (/[?&]mock=1/.test(location.search)) document.write('<script src="mock.js?v=r29"><\/script>');</script>
 <script>
 (function () {
   var m = /[?&]mock=1/.test(location.search) ? WNMock.create() : null;
@@ -676,6 +676,9 @@ h1{margin:0;font-size:24px;line-height:1.2;font-weight:700}
     h += '<h2>ความเป็นส่วนตัว</h2><div class="sub" style="padding:0 4px">เก็บสำเนาข้อมูลคนไข้ล่าสุดไว้ในเครื่องนี้ เพื่อให้เปิดแอปเร็วขึ้น</div>' +
       '<div class="rbtns"><button class="btn sm" data-act="cachetoggle">เก็บในเครื่อง: ' + (cacheOn() ? 'เปิด' : 'ปิด') + '</button>' +
       '<button class="btn sm warn" data-act="cacheclear">ล้างข้อมูลในเครื่อง</button></div>';
+    h += '<h2>บัญชี Google ที่ใช้</h2><div class="rform"><label class="f"><span>อีเมล (ใช้ข้ามหน้าเลือกบัญชีตอนลงชื่อเข้าใช้ เก็บไว้ในเครื่องนี้)</span>' +
+      '<input id="ghint" type="email" autocomplete="email" autocapitalize="off" spellcheck="false" placeholder="name@gmail.com" value="' + esc(window.WNAuthState.hint ? window.WNAuthState.hint() : '') + '"></label>' +
+      '<div class="rbtns"><button class="btn sm solid" data-act="hintsave">จำบัญชีนี้</button></div></div>';
     h += '<h2><button class="btn sm" data-act="authlogtoggle" style="margin-left:-4px">ประวัติการลงชื่อเข้าใช้ ' + (R.showLog ? '▲' : '▼') + '</button></h2>';
     if (R.showLog) h += authLogView();
     h += '<h2><button class="btn sm" data-act="rotarchtoggle" style="margin-left:-4px">คลัง (' + arch.length + ') ' + (R.showArch ? '▲' : '▼') + '</button></h2>';
@@ -873,6 +876,12 @@ h1{margin:0;font-size:24px;line-height:1.2;font-weight:700}
       if (v === 'add' || v === 'legacy') { S.rot.urlV = ''; S.rot.nameV = ''; }
       S.rot.result = null;
       render();
+    }
+    else if (act === 'hintsave') {
+      var mail = (document.getElementById('ghint').value || '').trim();
+      if (mail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mail)) { toast('รูปแบบอีเมลไม่ถูกต้อง'); return; }
+      if (window.WNAuthState.setHint) window.WNAuthState.setHint(mail);
+      toast(mail ? 'จำบัญชีแล้ว' : 'เลิกจำบัญชีแล้ว'); render();
     }
     else if (act === 'authlogtoggle') { S.rot.showLog = !S.rot.showLog; render(); }
     else if (act === 'rotarchtoggle') { S.rot.showArch = !S.rot.showArch; render(); }

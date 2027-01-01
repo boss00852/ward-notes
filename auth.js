@@ -4,6 +4,7 @@
   'use strict';
   var SCOPE = 'https://www.googleapis.com/auth/spreadsheets';
   var KEY = 'wn_tok';
+  var HINT_KEY = 'wn_hint'; // อีเมลบัญชี Google ที่ผู้ใช้กรอกเอง (เก็บในเครื่อง) ส่งให้ Google เพื่อข้ามหน้าเลือกบัญชี
   var LOG_KEY = 'wn_authlog', LOG_MAX = 30; // ประวัติการถามล็อกอิน ไว้หาสาเหตุ (ไม่มี token หรือข้อมูลคนไข้)
 
   function AuthError(msg) { var e = new Error(msg || 'ต้องลงชื่อเข้าใช้ Google'); e.code = 'AUTH'; return e; }
@@ -27,6 +28,12 @@
     function addLog(reason, result) {
       var app = !!(root.navigator && root.navigator.standalone) || !!(root.matchMedia && root.matchMedia('(display-mode: standalone)').matches);
       try { store.setItem(LOG_KEY, JSON.stringify(readLog().concat({ t: Date.now(), why: reason, result: result, app: app }).slice(-LOG_MAX))); } catch (e) { /* ignore */ }
+    }
+
+    function hint() { try { return store.getItem(HINT_KEY) || ''; } catch (e) { return ''; } }
+    function setHint(v) {
+      v = String(v || '').trim();
+      try { if (v) store.setItem(HINT_KEY, v); else store.removeItem(HINT_KEY); } catch (e) { /* ignore */ }
     }
 
     function have() { return !!tok && Date.now() < exp - 60000; }
@@ -61,7 +68,9 @@
             resolve(tok);
           };
           client.error_callback = function (err) { addLog(reason, String((err && err.type) || 'error')); reject(AuthError()); };
-          client.requestAccessToken({ prompt: prompt });
+          var opts = { prompt: prompt };
+          if (hint()) opts.login_hint = hint();
+          client.requestAccessToken(opts);
         });
       }).then(function (t) { pending = null; return t; }, function (e) { pending = null; throw e; });
       return pending;
@@ -72,6 +81,8 @@
       token: function () { return have() ? Promise.resolve(tok) : request(''); },
       expire: function () { tok = null; exp = 0; why = 'rejected'; try { store.removeItem(KEY); } catch (e) { /* ignore */ } },
       log: readLog,
+      hint: hint,
+      setHint: setHint,
       AuthError: AuthError
     };
   }
