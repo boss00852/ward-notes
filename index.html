@@ -120,11 +120,11 @@ h1{margin:0;font-size:24px;line-height:1.2;font-weight:700}
 <div id="app"></div>
 <div id="toast" class="toast hidden"></div>
 
-<script src="core.js?v=r24"></script>
-<script src="config.js?v=r24"></script>
-<script src="auth.js?v=r24"></script>
-<script src="api.js?v=r24"></script>
-<script>if (/[?&]mock=1/.test(location.search)) document.write('<script src="mock.js?v=r24"><\/script>');</script>
+<script src="core.js?v=r25"></script>
+<script src="config.js?v=r25"></script>
+<script src="auth.js?v=r25"></script>
+<script src="api.js?v=r25"></script>
+<script>if (/[?&]mock=1/.test(location.search)) document.write('<script src="mock.js?v=r25"><\/script>');</script>
 <script>
 (function () {
   var m = /[?&]mock=1/.test(location.search) ? WNMock.create() : null;
@@ -373,7 +373,7 @@ h1{margin:0;font-size:24px;line-height:1.2;font-weight:700}
       }
       h += '<div class="nitem"><div class="nhead"><span>' + esc(head) + '</span>' +
         (e.editing[i] ? '' : '<button type="button" data-act="editnote" data-i="' + i + '">แก้ไข</button>') + '</div>' +
-        (e.editing[i] ? (n.date ? noteWhen(i, n.date, n.time) : '') + '<div class="f"><textarea data-n="' + i + '" class="grow" aria-label="แก้บันทึก ' + esc(head) + '">' + esc(n.text) + '</textarea></div>'
+        (e.editing[i] ? noteWhen(i, n.date, n.time) + '<div class="f"><textarea data-n="' + i + '" class="grow" aria-label="แก้บันทึก ' + esc(head) + '">' + esc(n.text) + '</textarea></div>'
           : '<div class="ntext">' + esc(n.text) + '</div>') + '</div>';
     });
     return h + '</div></div>';
