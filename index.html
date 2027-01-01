@@ -124,11 +124,11 @@ h1{margin:0;font-size:24px;line-height:1.2;font-weight:700}
 <div id="app"></div>
 <div id="toast" class="toast hidden"></div>
 
-<script src="core.js?v=r27"></script>
-<script src="config.js?v=r27"></script>
-<script src="auth.js?v=r27"></script>
-<script src="api.js?v=r27"></script>
-<script>if (/[?&]mock=1/.test(location.search)) document.write('<script src="mock.js?v=r27"><\/script>');</script>
+<script src="core.js?v=r28"></script>
+<script src="config.js?v=r28"></script>
+<script src="auth.js?v=r28"></script>
+<script src="api.js?v=r28"></script>
+<script>if (/[?&]mock=1/.test(location.search)) document.write('<script src="mock.js?v=r28"><\/script>');</script>
 <script>
 (function () {
   var m = /[?&]mock=1/.test(location.search) ? WNMock.create() : null;
@@ -603,6 +603,20 @@ h1{margin:0;font-size:24px;line-height:1.2;font-weight:700}
       (on ? '<span class="badge b-pod">กำลังใช้</span>' : '') + '</div>' +
       '<div class="rbtns">' + btns + '<a class="rlink" target="_blank" rel="noopener" href="https://docs.google.com/spreadsheets/d/' + esc(r.sheetId) + '/edit">เปิดใน Sheets</a></div></div>';
   }
+  function authLogView() {
+    var list = (window.WNAuthState.log ? window.WNAuthState.log() : []).slice().reverse();
+    var WHY = { none: 'ไม่พบการล็อกอินเดิมในเครื่อง', expired: 'หมดอายุ', rejected: 'Google ไม่รับการล็อกอินเดิม' };
+    var RES = { ok: 'สำเร็จ', popup_closed: 'หน้าต่างถูกปิด', popup_failed_to_open: 'หน้าต่างถูกบล็อก' };
+    if (!list.length) return '<div class="sub" style="padding:0 4px">ยังไม่มี</div>';
+    return '<div class="nlist">' + list.map(function (x, i) {
+      // ห่างจากครั้งที่ล็อกอินสำเร็จก่อนหน้าเท่าไร
+      var prev = list.slice(i + 1).filter(function (y) { return y.result === 'ok'; })[0];
+      var d = new Date(x.t);
+      return '<div class="nitem"><div class="nhead"><span>' + esc(Core.todayDMY(d) + ' ' + hhmm(x.t)) + ' · ' + (x.app ? 'เปิดจากไอคอน' : 'เปิดในเบราว์เซอร์') + '</span></div>' +
+        '<div class="ntext">' + esc((WHY[x.why] || x.why) + ' → ' + (RES[x.result] || x.result)) +
+        (prev ? esc(' · ห่างจากครั้งก่อน ' + Math.round((x.t - prev.t) / 60000) + ' นาที') : '') + '</div></div>';
+    }).join('') + '</div>';
+  }
   function rotView() {
     var R = S.rot, list = S.data.rotations || [];
     var act = list.filter(function (r) { return !r.archived; });
@@ -662,6 +676,8 @@ h1{margin:0;font-size:24px;line-height:1.2;font-weight:700}
     h += '<h2>ความเป็นส่วนตัว</h2><div class="sub" style="padding:0 4px">เก็บสำเนาข้อมูลคนไข้ล่าสุดไว้ในเครื่องนี้ เพื่อให้เปิดแอปเร็วขึ้น</div>' +
       '<div class="rbtns"><button class="btn sm" data-act="cachetoggle">เก็บในเครื่อง: ' + (cacheOn() ? 'เปิด' : 'ปิด') + '</button>' +
       '<button class="btn sm warn" data-act="cacheclear">ล้างข้อมูลในเครื่อง</button></div>';
+    h += '<h2><button class="btn sm" data-act="authlogtoggle" style="margin-left:-4px">ประวัติการลงชื่อเข้าใช้ ' + (R.showLog ? '▲' : '▼') + '</button></h2>';
+    if (R.showLog) h += authLogView();
     h += '<h2><button class="btn sm" data-act="rotarchtoggle" style="margin-left:-4px">คลัง (' + arch.length + ') ' + (R.showArch ? '▲' : '▼') + '</button></h2>';
     if (R.showArch) h += arch.length ? arch.map(rotRow).join('') : '<div class="sub" style="padding:0 4px">ยังไม่มี</div>';
     return h + '</div><div style="height:32px"></div>';
@@ -858,6 +874,7 @@ h1{margin:0;font-size:24px;line-height:1.2;font-weight:700}
       S.rot.result = null;
       render();
     }
+    else if (act === 'authlogtoggle') { S.rot.showLog = !S.rot.showLog; render(); }
     else if (act === 'rotarchtoggle') { S.rot.showArch = !S.rot.showArch; render(); }
     else if (act === 'rotrename') {
       var cur = (S.data.rotations || []).filter(function (x) { return x.id === id; })[0];
