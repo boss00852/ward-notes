@@ -95,18 +95,26 @@
     var t = String(e.text || '').trim();
     return e.date ? '[' + e.date + ' ' + e.time + '] ' + t : t;
   }
+  // เวลาของบันทึกเป็นตัวเลขไว้เรียง (บันทึกเดิมที่ไม่มีวันที่อยู่หน้าสุดเสมอ)
+  function noteKey(e) {
+    var d = e.date && parseDate(e.date), t = /^(\d{1,2}):(\d{2})$/.exec(e.time || '');
+    return d ? d.getTime() + (t ? (+t[1] * 60 + +t[2]) * 60000 : 0) : 0;
+  }
+  function sortNotes(list) { return list.slice().sort(function (a, b) { return noteKey(a) - noteKey(b); }); }
   // บันทึกที่ลบข้อความจนว่างจะถูกตัดออก
   function buildNotes(list) {
-    return list.filter(function (e) { return String(e.text || '').trim(); }).map(formatNote).join('\n\n');
+    return sortNotes(list.filter(function (e) { return String(e.text || '').trim(); })).map(formatNote).join('\n\n');
   }
-  // ต่อท้ายบันทึกใหม่ ถ้าบันทึกเดียวกันอยู่ท้ายแล้ว (กดบันทึกซ้ำหลังเน็ตหลุด) ไม่ต่อซ้ำ
+  // เพิ่มบันทึกใหม่ (ย้อนหลังจะแทรกตามเวลา) ถ้าบันทึกเดียวกันมีอยู่แล้ว (กดบันทึกซ้ำหลังเน็ตหลุด) ไม่ต่อซ้ำ
   function appendNote(cur, entry) {
     cur = String(cur == null ? '' : cur).trim();
     entry = String(entry == null ? '' : entry).trim();
     if (!entry) return cur;
     if (!cur) return entry;
-    if (cur === entry || cur.slice(-(entry.length + 1)) === '\n' + entry) return cur;
-    return cur + '\n\n' + entry;
+    var e = parseNotes(entry)[0], list = parseNotes(cur), text = formatNote(e);
+    if (list.some(function (x) { return formatNote(x) === text; })) return cur;
+    if (!e.date || noteKey(list[list.length - 1]) <= noteKey(e)) return cur + '\n\n' + entry;
+    return buildNotes(list.concat(e));
   }
 
   /* ---------- หัวคอลัมน์ ---------- */
@@ -370,7 +378,7 @@
   }
 
   return {
-    Core: Core, noteStamp: noteStamp, parseNotes: parseNotes, formatNote: formatNote, buildNotes: buildNotes, appendNote: appendNote, HEADER_KEYS: HEADER_KEYS, FIELD_LABELS: FIELD_LABELS, headerKey: headerKey, CONTENT_KEYS: CONTENT_KEYS, OTHER_WARD: OTHER_WARD,
+    Core: Core, noteStamp: noteStamp, parseNotes: parseNotes, formatNote: formatNote, buildNotes: buildNotes, appendNote: appendNote, sortNotes: sortNotes, HEADER_KEYS: HEADER_KEYS, FIELD_LABELS: FIELD_LABELS, headerKey: headerKey, CONTENT_KEYS: CONTENT_KEYS, OTHER_WARD: OTHER_WARD,
     normHeader: normHeader, columnKeys: columnKeys, sameName: sameName, normalizeNames: normalizeNames,
     normalizeWards: normalizeWards, checkWardName: checkWardName, checkStaffName: checkStaffName, dropStaffHeader: dropStaffHeader,
     wardUsage: wardUsage, matchIndexes: matchIndexes, extractSheetId: extractSheetId,

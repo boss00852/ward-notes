@@ -120,11 +120,11 @@ h1{margin:0;font-size:24px;line-height:1.2;font-weight:700}
 <div id="app"></div>
 <div id="toast" class="toast hidden"></div>
 
-<script src="core.js?v=r22"></script>
-<script src="config.js?v=r22"></script>
-<script src="auth.js?v=r22"></script>
-<script src="api.js?v=r22"></script>
-<script>if (/[?&]mock=1/.test(location.search)) document.write('<script src="mock.js?v=r22"><\/script>');</script>
+<script src="core.js?v=r23"></script>
+<script src="config.js?v=r23"></script>
+<script src="auth.js?v=r23"></script>
+<script src="api.js?v=r23"></script>
+<script>if (/[?&]mock=1/.test(location.search)) document.write('<script src="mock.js?v=r23"><\/script>');</script>
 <script>
 (function () {
   var m = /[?&]mock=1/.test(location.search) ? WNMock.create() : null;
@@ -331,19 +331,39 @@ h1{margin:0;font-size:24px;line-height:1.2;font-weight:700}
   // การ์ดหน้ารายการ: แสดงเฉพาะบันทึกล่าสุด (ไม่มีวันที่เลย = แสดงทั้งข้อความเหมือนเดิม)
   function noteSummary(note) {
     if (!note) return '';
-    var list = WN.parseNotes(note), last = list[list.length - 1];
+    var list = WN.sortNotes(WN.parseNotes(note)), last = list[list.length - 1];
     if (!last || !last.date) return '<div class="note">' + esc(note) + '</div>';
     return '<div class="note"><b>' + esc(last.date + ' ' + last.time) + '</b>' + (list.length > 1 ? ' · ก่อนหน้าอีก ' + (list.length - 1) : '') + '\n' + esc(last.text) + '</div>';
+  }
+  // ช่องวันและเวลาของบันทึก: k = 'new' หรือเลขลำดับบันทึก (รูปแบบวันที่และปุ่มเลือกวันเหมือนช่องวันที่อื่น)
+  function noteWhen(k, date, time) {
+    var val = esc(date || '');
+    return '<div class="grid2"><div class="f" style="position:relative"><span>วันที่บันทึก</span>' +
+      '<input data-nd="' + k + '" type="text" inputmode="numeric" autocomplete="off" placeholder="วว/ดด/ปปปป" value="' + val + '">' +
+      '<input data-dp="note:' + k + '" type="date" value="' + esc(Core.toISO(date)) + '" tabindex="-1" aria-hidden="true" style="position:absolute;left:0;bottom:0;width:1px;height:1px;min-height:0;padding:0;border:0;opacity:0;pointer-events:none">' +
+      '<button type="button" data-act="pickdate" data-k="note:' + k + '" style="align-self:flex-start;background:none;border:0;padding:0;min-height:44px;font-size:14px;text-decoration:underline;color:var(--accent-ink)">เลือกวัน</button></div>' +
+      '<label class="f"><span>เวลา</span><input data-nt="' + k + '" type="time" value="' + esc(time && time.length === 4 ? '0' + time : time || '') + '"></label></div>';
+  }
+  function setNoteWhen(k, prop, value) {
+    var e = S.edit;
+    if (k === 'new') { e.v[prop === 'date' ? 'newDate' : 'newTime'] = value; return; }
+    var en = e.entries[+k];
+    if (!en) return;
+    var shown = prop === 'time' && en.time.length === 4 ? '0' + en.time : en[prop];
+    if (value !== shown) { en[prop] = value; e.noteDirty = true; e.v.note = WN.buildNotes(e.entries); }
   }
   // หมายเหตุในฟอร์ม: ช่องจดรอบใหม่ + บันทึกเก่าเรียงใหม่สุดก่อน กด "แก้ไข" เพื่อแก้ (ลบข้อความจนว่าง = ลบบันทึกนั้น)
   function notesView() {
     var e = S.edit;
     if (!e.entries) { e.entries = WN.parseNotes(e.v.note); e.editing = {}; }
-    var h = '<label class="f"><span>บันทึกรอบนี้</span><textarea data-f="newNote" class="grow" rows="3" placeholder="ใส่วันและเวลาให้เองเมื่อกดบันทึก">' + esc(e.v.newNote || '') + '</textarea></label>';
+    var h = '<label class="f"><span>บันทึกรอบนี้</span><textarea data-f="newNote" class="grow" rows="3" placeholder="' + (e.customWhen ? 'บันทึก…' : 'ใส่วันและเวลาให้เองเมื่อกดบันทึก') + '">' + esc(e.v.newNote || '') + '</textarea></label>' +
+      (e.customWhen ? noteWhen('new', e.v.newDate, e.v.newTime) : '') +
+      '<button type="button" data-act="notewhen" style="align-self:flex-start;margin-top:-10px;background:none;border:0;padding:0;min-height:44px;font-size:14px;text-decoration:underline;color:var(--accent-ink)">' + (e.customWhen ? 'ใช้เวลาตอนกดบันทึก' : 'ระบุวันและเวลาเอง') + '</button>';
     if (!e.entries.length) return h;
     h += '<div class="f"><span>บันทึกก่อนหน้า</span><div class="nlist">';
-    for (var i = e.entries.length - 1; i >= 0; i--) {
-      var n = e.entries[i], head = 'บันทึกเดิม';
+    var order = WN.sortNotes(e.entries.map(function (x, j) { return { date: x.date, time: x.time, i: j }; })).reverse();
+    order.forEach(function (o) {
+      var i = o.i, n = e.entries[i], head = 'บันทึกเดิม';
       if (n.date) {
         var d = Core.parseDate(n.date);
         var x = d && Core.pod(e.v.opDate, new Date(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
@@ -351,9 +371,9 @@ h1{margin:0;font-size:24px;line-height:1.2;font-weight:700}
       }
       h += '<div class="nitem"><div class="nhead"><span>' + esc(head) + '</span>' +
         (e.editing[i] ? '' : '<button type="button" data-act="editnote" data-i="' + i + '">แก้ไข</button>') + '</div>' +
-        (e.editing[i] ? '<div class="f"><textarea data-n="' + i + '" class="grow" aria-label="แก้บันทึก ' + esc(head) + '">' + esc(n.text) + '</textarea></div>'
+        (e.editing[i] ? (n.date ? noteWhen(i, n.date, n.time) : '') + '<div class="f"><textarea data-n="' + i + '" class="grow" aria-label="แก้บันทึก ' + esc(head) + '">' + esc(n.text) + '</textarea></div>'
           : '<div class="ntext">' + esc(n.text) + '</div>') + '</div>';
-    }
+    });
     return h + '</div></div>';
   }
   function chip(v, label) {
@@ -457,8 +477,10 @@ h1{margin:0;font-size:24px;line-height:1.2;font-weight:700}
     // แก้บันทึกเก่า: ประกอบช่องหมายเหตุใหม่เฉพาะเมื่อข้อความเปลี่ยนจริง
     Array.prototype.forEach.call(app.querySelectorAll('[data-n]'), function (n) {
       var en = S.edit.entries[+n.getAttribute('data-n')];
-      if (en && n.value !== en.text) { en.text = n.value; S.edit.v.note = WN.buildNotes(S.edit.entries); }
+      if (en && n.value !== en.text) { en.text = n.value; S.edit.noteDirty = true; S.edit.v.note = WN.buildNotes(S.edit.entries); }
     });
+    Array.prototype.forEach.call(app.querySelectorAll('[data-nd]'), function (n) { setNoteWhen(n.getAttribute('data-nd'), 'date', n.value); });
+    Array.prototype.forEach.call(app.querySelectorAll('[data-nt]'), function (n) { setNoteWhen(n.getAttribute('data-nt'), 'time', n.value); });
   }
 
   // ใส่ค่าที่เพิ่งบันทึกลงรายการในเครื่อง (ช่องว่าง = ลบ key) แถวใหม่ใช้เลขแถวที่เซิร์ฟเวอร์ส่งกลับ
@@ -473,6 +495,17 @@ h1{margin:0;font-size:24px;line-height:1.2;font-weight:700}
     var e = S.edit, v = e.v;
     if (!String(v.hn).trim() && !String(v.name).trim()) { S.error = 'ใส่ HN หรือชื่ออย่างน้อยหนึ่งอย่าง'; render(); return; }
     var fields = {}, badDates = [];
+    // บันทึกที่แก้แล้ว: ตรวจวันเวลาและแปลงเป็น d/m/yyyy ก่อนประกอบช่องหมายเหตุ
+    if (e.noteDirty) {
+      var badNote = e.entries.some(function (en) {
+        if (!String(en.text).trim() || (!en.date && !en.time)) return false;
+        var d = Core.parseDate(en.date);
+        if (!d || !en.time) return true;
+        en.date = Core.formatDMY(d); return false;
+      });
+      if (badNote) { S.error = 'วันหรือเวลาของบันทึกก่อนหน้าไม่ถูกต้อง'; render(); return; }
+      v.note = WN.buildNotes(e.entries);
+    }
     FIELDS.forEach(function (k) {
       if (DATE_FIELDS[k]) {
         var dc = Core.dateChange(e.shown[k], v[k]);
@@ -489,8 +522,13 @@ h1{margin:0;font-size:24px;line-height:1.2;font-weight:700}
     });
     if (badDates.length) { S.error = 'วันที่ไม่ถูกต้อง (' + badDates.join(', ') + ') พิมพ์แบบ 24/10/2026 หรือ 24/10/2569 หรือกด "ล้างให้ว่าง"'; render(); return; }
     var text = String(v.newNote || '').trim();
-    if (text && !e.stamp) e.stamp = WN.noteStamp(); // เก็บไว้ กดบันทึกซ้ำจะได้ไม่ต่อบันทึกซ้ำ
-    var entry = text ? '[' + e.stamp + '] ' + text : '';
+    var stamp = '';
+    if (text && e.customWhen) {
+      var nd = Core.parseDate(v.newDate);
+      if (!nd || !v.newTime) { S.error = 'ใส่วันและเวลาของบันทึกรอบนี้ให้ครบ'; render(); return; }
+      stamp = Core.formatDMY(nd) + ' ' + v.newTime;
+    } else if (text) stamp = e.stamp || (e.stamp = WN.noteStamp()); // เก็บไว้ กดบันทึกซ้ำจะได้ไม่ต่อบันทึกซ้ำ
+    var entry = text ? '[' + stamp + '] ' + text : '';
     if (e.row && !entry && !Object.keys(fields).length) { back(); return; }
     S.saving = true; S.error = ''; render();
     var payload = { rotationId: S.rotationId, row: e.row, fields: fields };
@@ -696,7 +734,7 @@ h1{margin:0;font-size:24px;line-height:1.2;font-weight:700}
 
   var searchTimer;
   app.addEventListener('input', function (ev) {
-    if (S.view === 'form' && ev.target.getAttribute && (ev.target.getAttribute('data-f') || ev.target.getAttribute('data-n'))) {
+    if (S.view === 'form' && ev.target.getAttribute && (ev.target.getAttribute('data-f') || ev.target.getAttribute('data-n') || ev.target.getAttribute('data-nd') || ev.target.getAttribute('data-nt'))) {
       clearTimeout(draftTimer);
       draftTimer = setTimeout(function () { if (S.view === 'form' && S.edit) { readForm(); draftSave(); } }, 400);
     }
@@ -721,7 +759,11 @@ h1{margin:0;font-size:24px;line-height:1.2;font-weight:700}
   app.addEventListener('change', function (ev) {
     var n = ev.target;
     if (n.getAttribute && n.getAttribute('data-dp')) { // เลือกวันจากปฏิทิน -> ใส่ช่องข้อความเป็น d/m/yyyy (ค.ศ.)
-      readForm(); S.edit.v[n.getAttribute('data-dp')] = Core.fromISO(n.value); render(); return;
+      readForm();
+      var dk = n.getAttribute('data-dp');
+      if (dk.indexOf('note:') === 0) setNoteWhen(dk.slice(5), 'date', Core.fromISO(n.value));
+      else S.edit.v[dk] = Core.fromISO(n.value);
+      render(); return;
     }
     if (n.getAttribute && n.getAttribute('data-r') === 'renameFile' && S.rot) { S.rot.renameFile = n.checked; return; }
     if (n.getAttribute && n.getAttribute('data-f') === 'ward') {
@@ -851,6 +893,11 @@ h1{margin:0;font-size:24px;line-height:1.2;font-weight:700}
     }
     else if (act === 'draftdrop') { draftClear(); S.draft = null; render(); }
     else if (act === 'editnote') { readForm(); S.edit.editing[b.getAttribute('data-i')] = true; render(); }
+    else if (act === 'notewhen') {
+      readForm(); S.edit.customWhen = !S.edit.customWhen;
+      if (S.edit.customWhen && !S.edit.v.newDate) { var now = WN.noteStamp().split(' '); S.edit.v.newDate = now[0]; S.edit.v.newTime = now[1]; }
+      render();
+    }
     else if (act === 'clrdate') { readForm(); S.edit.v[b.getAttribute('data-k')] = ''; render(); }
     else if (act === 'fset') { readForm(); S.edit.v[b.getAttribute('data-k')] = v; render(); }
     else if (act === 'save') { save(); }
