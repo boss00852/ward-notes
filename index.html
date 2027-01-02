@@ -88,6 +88,7 @@ body.uploading #app{padding-bottom:110px}
 .ph .tag{position:absolute;left:0;right:0;bottom:0;background:rgba(0,0,0,.65);color:#fff;font-size:11px;line-height:1.6;text-align:center}
 .viewer{position:fixed;inset:0;z-index:50;background:#000;display:flex;flex-direction:column}
 .viewer img{flex:1;min-height:0;width:100%;object-fit:contain}
+.vload{color:#fff;text-align:center;padding:12px}
 .viewer .vbar{display:flex;gap:10px;padding:12px 16px calc(12px + env(safe-area-inset-bottom))}
 .viewer .vbar button{flex:1}
 .seg button.allergic.on{background:var(--danger);color:var(--card)}
@@ -146,12 +147,12 @@ body.uploading #app{padding-bottom:110px}
 <div id="toast" class="toast hidden"></div>
 <div id="upbar" class="upbar hidden" role="status" aria-live="polite"></div>
 
-<script src="core.js?v=r36"></script>
-<script src="config.js?v=r36"></script>
-<script src="auth.js?v=r36"></script>
-<script src="api.js?v=r36"></script>
-<script src="queue.js?v=r36"></script>
-<script>if (/[?&]mock=1/.test(location.search)) document.write('<script src="mock.js?v=r36"><\/script>');</script>
+<script src="core.js?v=r37"></script>
+<script src="config.js?v=r37"></script>
+<script src="auth.js?v=r37"></script>
+<script src="api.js?v=r37"></script>
+<script src="queue.js?v=r37"></script>
+<script>if (/[?&]mock=1/.test(location.search)) document.write('<script src="mock.js?v=r37"><\/script>');</script>
 <script>
 (function () {
   var m = /[?&]mock=1/.test(location.search) ? WNMock.create() : null;
@@ -428,7 +429,7 @@ body.uploading #app{padding-bottom:110px}
   document.addEventListener('visibilitychange', resume);
 
   /* ---------- รูปแนบกับบันทึกรายวัน ---------- */
-  var photoUrls = {}, PHOTO_MAX = 2000; // photoUrls: รูปที่โหลดแล้ว (อยู่ในหน่วยความจำเท่านั้น)
+  var photoUrls = {}, PHOTO_MAX = 2000, THUMB_MAX = 320; // photoUrls: รูปที่โหลดแล้ว (อยู่ในหน่วยความจำเท่านั้น)
   function authHas(fn) { return window.WNAuthState[fn] ? window.WNAuthState[fn]() : false; }
   function loadPhotos() {
     var e = S.edit;
@@ -443,8 +444,11 @@ body.uploading #app{padding-bottom:110px}
   }
   var photoFail = {}; // รูปที่โหลดไม่ได้: ไม่ลองเองซ้ำ รอให้แตะ
   function thumbNote(id) { return photoFail[id] ? 'แตะลองใหม่' : authHas('haveDrive') ? 'กำลังโหลด…' : 'แตะเพื่อโหลด'; }
-  function thumb(id) { return '<button type="button" class="ph" data-act="photo" data-id="' + esc(id) + '"><img data-ph="' + esc(id) + '" alt="รูป"' + (photoUrls[id] ? ' src="' + photoUrls[id] + '">' : '><span class="tag">' + thumbNote(id) + '</span>') + '</button>'; }
-  function thumbs(list) { return list.length ? '<div class="phg">' + list.map(function (p) { return thumb(p.id); }).join('') + '</div>' : ''; }
+  function thumb(p) {
+    var show = p.thumb || p.id; // กรอบเล็กใช้รูปย่อ รูปเต็มโหลดตอนแตะดู
+    return '<button type="button" class="ph" data-act="photo" data-id="' + esc(p.id) + '" data-show="' + esc(show) + '"><img data-ph="' + esc(show) + '" alt="รูป"' + (photoUrls[show] ? ' src="' + photoUrls[show] + '">' : '><span class="tag">' + thumbNote(show) + '</span>') + '</button>';
+  }
+  function thumbs(list) { return list.length ? '<div class="phg">' + list.map(thumb).join('') + '</div>' : ''; }
   function entryKey(n) { var s = n.orig !== undefined ? n.orig : (n.date ? n.date + ' ' + n.time : ''); return s ? WN.stampKey(s) : ''; }
   function photosOf(key) { return (S.edit.photos || []).filter(function (p) { return key && WN.stampKey(p.stamp) === key; }); }
   // จดสองครั้งในนาทีเดียวกัน: หัววันเวลาซ้ำ ให้รูปแสดงใต้รายการแรกรายการเดียว
@@ -460,7 +464,11 @@ body.uploading #app{padding-bottom:110px}
   var isMock = /[?&]mock=1/.test(location.search);
   var queue = WNQueue.create({
     store: WNQueue.idbStore(isMock ? 'wn-queue-mock' : 'wn-queue'),
-    upload: function (x, onProgress) { return call('addPhoto', x.rotationId, x.hn, x.stamp, x.blob, { key: x.qid, resumed: x.resumed, onProgress: onProgress }); },
+    upload: function (x, onProgress) {
+      return shrink(x.blob, THUMB_MAX, 0.7).then(function (t) { URL.revokeObjectURL(t.url); return t.blob; }, function () { return null; }).then(function (thumb) {
+        return call('addPhoto', x.rotationId, x.hn, x.stamp, x.blob, { key: x.qid, resumed: x.resumed, thumb: thumb, onProgress: onProgress });
+      });
+    },
     onChange: queueChanged
   });
   var upbar = document.getElementById('upbar'), upTimer = null, upKey = '', discardArmed = false;
@@ -468,7 +476,7 @@ body.uploading #app{padding-bottom:110px}
   function queueChanged(photo, item) {
     var e = S.edit;
     if (photo) {
-      if (item.url) photoUrls[photo.id] = item.url;
+      if (item.url) { photoUrls[photo.id] = item.url; if (photo.thumb) photoUrls[photo.thumb] = item.url; }
       if (e && item.rotationId === S.rotationId && String(ident(e).hn || '') === item.hn) (e.photos || (e.photos = [])).push(photo);
       if (!queue.items().length) toast('อัปรูปแล้ว');
     }
@@ -563,11 +571,27 @@ body.uploading #app{padding-bottom:110px}
     Array.prototype.forEach.call(app.querySelectorAll('img[data-ph]:not([src])'), function (img) {
       var id = img.getAttribute('data-ph');
       if (photoFail[id] || photoLoading[id]) return;
-      fetchPhoto(id).then(function () { paintThumb(id); }, function (err) { paintThumb(id); toast(err.message); });
+      fetchPhoto(id).then(function () { paintThumb(id); backfill(id); }, function (err) { paintThumb(id); toast(err.message); });
+    });
+    (S.edit && S.edit.photos || []).forEach(function (p) { if (!p.thumb && photoUrls[p.id]) backfill(p.id); });
+  }
+  // รูปเก่าที่ยังไม่มีรูปย่อ: สร้างจากรูปเต็มที่เพิ่งโหลด ทีละรูป ครั้งต่อไปจะขึ้นเร็ว
+  var backfilled = {}, backfillChain = Promise.resolve();
+  function backfill(id) {
+    var e = S.edit, rid = S.rotationId;
+    var p = e && (e.photos || []).filter(function (x) { return x.id === id && !x.thumb; })[0];
+    if (!p || backfilled[id]) return;
+    backfilled[id] = true;
+    backfillChain = backfillChain.then(function () {
+      return window.fetch(photoUrls[id]).then(function (r) { return r.blob(); })
+        .then(function (b) { return shrink(b, THUMB_MAX, 0.7); })
+        .then(function (t) { URL.revokeObjectURL(t.url); return call('setThumb', rid, id, t.blob); })
+        .then(function (thumbId) { if (thumbId) { photoUrls[thumbId] = photoUrls[id]; p.thumb = thumbId; } })
+        .catch(function () { /* ไม่สำเร็จก็แค่ช้าเท่าเดิม ลองใหม่ครั้งหน้าที่เปิดแอป */ });
     });
   }
-  function tapPhoto(id) { // มีรูปแล้ว = ดูเต็มจอ ยังไม่มี = ขอสิทธิ์/โหลดใหม่
-    if (photoUrls[id]) { openViewer(id); return; }
+  function tapPhoto(full, id) { // มีรูปเล็กแล้ว = ดูเต็มจอ ยังไม่มี = ขอสิทธิ์/โหลดใหม่
+    if (photoUrls[id]) { openViewer(full); return; }
     var go = function () {
       delete photoFail[id]; paintThumb(id);
       fetchPhoto(id).then(function () { paintThumb(id); if (S.view === 'form') fillPhotos(); }, function (err) { paintThumb(id); toast(err.message); });
@@ -576,17 +600,17 @@ body.uploading #app{padding-bottom:110px}
     else window.WNAuthState.enableDrive().then(go).catch(function (err) { toast(err.message); });
   }
   // ย่อรูปก่อนอัป (ด้านยาวไม่เกิน 2000px) การวาดใหม่ลบข้อมูลตำแหน่ง/กล้องที่ติดมากับไฟล์ออกด้วย
-  function shrink(file) {
+  function shrink(file, max, quality) {
     return new Promise(function (resolve, reject) {
       var img = new Image(), src = URL.createObjectURL(file);
       var fail = function () { URL.revokeObjectURL(src); reject(new Error('อ่านไฟล์รูปไม่ได้')); };
       img.onerror = fail;
       img.onload = function () {
-        var k = Math.min(1, PHOTO_MAX / Math.max(img.naturalWidth, img.naturalHeight));
+        var k = Math.min(1, (max || PHOTO_MAX) / Math.max(img.naturalWidth, img.naturalHeight));
         var cv = document.createElement('canvas');
         cv.width = Math.round(img.naturalWidth * k); cv.height = Math.round(img.naturalHeight * k);
         cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
-        cv.toBlob(function (b) { if (!b) return fail(); URL.revokeObjectURL(src); resolve({ blob: b, url: URL.createObjectURL(b) }); }, 'image/jpeg', 0.85);
+        cv.toBlob(function (b) { if (!b) return fail(); URL.revokeObjectURL(src); resolve({ blob: b, url: URL.createObjectURL(b) }); }, 'image/jpeg', quality || 0.85);
       };
       img.src = src;
     });
@@ -599,7 +623,7 @@ body.uploading #app{padding-bottom:110px}
       target = { rotationId: rid, stamp: key, hn: hn, patient: ident(e).name };
     }
     e.shrinking = (e.shrinking || 0) + 1;
-    Promise.all(Array.prototype.map.call(files, shrink)).then(function (list) {
+    Promise.all(Array.prototype.map.call(files, function (f) { return shrink(f); })).then(function (list) {
       e.shrinking--;
       if (target) { // บันทึกเก่า: เข้าคิวส่งเลย
         queue.add(list.map(function (x) { return Object.assign({}, target, x); })).then(function () { queue.start(); });
@@ -616,10 +640,11 @@ body.uploading #app{padding-bottom:110px}
     var e = S.edit, armed = false;
     viewer = document.createElement('div');
     viewer.className = 'viewer';
-    viewer.innerHTML = '<img alt="รูปขนาดเต็ม"><div class="vbar"><button class="btn ghost" data-v="close">ปิด</button><button class="btn sm warn" data-v="del">ลบรูป</button></div>';
-    var img = viewer.querySelector('img');
+    viewer.innerHTML = '<img alt="รูปขนาดเต็ม"><div class="vload">กำลังโหลดรูปเต็ม…</div><div class="vbar"><button class="btn ghost" data-v="close">ปิด</button><button class="btn sm warn" data-v="del">ลบรูป</button></div>';
+    var img = viewer.querySelector('img'), note = viewer.querySelector('.vload');
+    img.onload = function () { note.remove(); };
     if (photoUrls[id]) img.src = photoUrls[id];
-    else call('photoBlob', id).then(function (b) { photoUrls[id] = URL.createObjectURL(b); img.src = photoUrls[id]; }).catch(function (err) { toast(err.message); });
+    else fetchPhoto(id).then(function (u) { img.src = u; }).catch(function (err) { note.textContent = err.message; });
     viewer.addEventListener('click', function (ev) {
       var b = ev.target.closest('[data-v]');
       if (!b) return;
@@ -1412,7 +1437,7 @@ body.uploading #app{padding-bottom:110px}
       window.WNAuthState.enableDrive().then(function () { if (S.edit === ed) { readForm(); renderKeepFocus(); loadPhotos(); } toast('เปิดใช้การแนบรูปแล้ว'); })
         .catch(function (err) { ed.photoErr = err.message; if (S.edit === ed) { readForm(); renderKeepFocus(); } });
     }
-    else if (act === 'photo') { tapPhoto(id); }
+    else if (act === 'photo') { tapPhoto(id, b.getAttribute('data-show')); }
     else if (act === 'phdrop') { readForm(); S.edit.pending.splice(+b.getAttribute('data-i'), 1); renderKeepFocus(); }
     else if (act === 'rowrefresh') { refreshRow(); }
     else if (act === 'resolve') { readForm(); resolveConflict(+b.getAttribute('data-i'), v); renderKeepFocus(); draftSave(); }

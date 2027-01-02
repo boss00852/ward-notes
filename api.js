@@ -241,7 +241,8 @@
   }
 
   /* ---------- รูปแนบ: ไฟล์อยู่ใน Drive ส่วนแท็บ Photos จับคู่ HN + หัววันเวลาของบันทึก ---------- */
-  var PHOTOS = 'Photos', PHOTO_HEADERS = ['HN', 'บันทึกเวลา', 'รหัสไฟล์', 'ชื่อไฟล์', 'อัปเมื่อ'];
+  var PHOTOS = 'Photos', PHOTO_HEADERS = ['HN', 'บันทึกเวลา', 'รหัสไฟล์', 'ชื่อไฟล์', 'อัปเมื่อ', 'รหัสรูปย่อ'];
+  var THUMB_FOLDER = 'รูปย่อ';
   var DRIVE_API = 'https://www.googleapis.com/drive/v3/files';
   var DRIVE_UPLOAD = 'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id';
   var FOLDER_MIME = 'application/vnd.google-apps.folder', PHOTO_ROOT = 'Ward Notes รูป';
@@ -276,9 +277,9 @@
   }
   // null = ยังไม่มีแท็บ Photos
   function readPhotos(sid) {
-    return batchGet(sid, [PHOTOS + '!A:E']).then(function (vr) {
+    return batchGet(sid, [PHOTOS + '!A:F']).then(function (vr) {
       return (vr[0] || []).map(function (r, i) {
-        return { row: i + 1, hn: cell(r[0]), stamp: cell(r[1]), id: cell(r[2]), name: cell(r[3]) };
+        return { row: i + 1, hn: cell(r[0]), stamp: cell(r[1]), id: cell(r[2]), name: cell(r[3]), thumb: cell(r[5]) };
       }).slice(1).filter(function (x) { return x.id; });
     }).catch(function (e) {
       if (String(e.message).indexOf('ไม่พบแท็บ ' + PHOTOS) >= 0) return null;
@@ -293,9 +294,9 @@
   }
   function ensurePhotosTab(sid) {
     return readPhotos(sid).then(function (list) {
-      if (list !== null) return;
+      if (list !== null) return valuesBatchUpdate(sid, [{ range: PHOTOS + '!F1', values: [[PHOTO_HEADERS[5]]] }]);
       return structBatch(sid, [{ addSheet: { properties: { title: PHOTOS } } }])
-        .then(function () { return valuesBatchUpdate(sid, [{ range: PHOTOS + '!A1:E1', values: [PHOTO_HEADERS] }]); });
+        .then(function () { return valuesBatchUpdate(sid, [{ range: PHOTOS + '!A1:F1', values: [PHOTO_HEADERS] }]); });
     });
   }
   // จำแท็บ/โฟลเดอร์ที่เตรียมแล้วไว้ในหน่วยความจำ (เก็บ promise: อัปพร้อมกันหลายใบจะไม่สร้างซ้ำ) พลาดแล้วลืม ให้เช็กใหม่
@@ -311,6 +312,38 @@
     return ready[key];
   }
   // opt: key = รหัสในคิว (ชื่อไฟล์คงที่), resumed = เคยส่งแล้วครั้งหนึ่ง ให้เช็กก่อนกันซ้ำ, onProgress(ไบต์ที่ส่งแล้ว)
+  function uploadJpeg(name, folder, blob, onProgress) {
+    var b = 'wnphoto';
+    var body = new Blob(['--' + b + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' + JSON.stringify({ name: name, parents: [folder] }) +
+      '\r\n--' + b + '\r\nContent-Type: image/jpeg\r\n\r\n', blob, '\r\n--' + b + '--']);
+    return driveReq('POST', DRIVE_UPLOAD, body, 'multipart/related; boundary=' + b, false, onProgress).then(function (r) { return r.json(); })
+      .then(function (f) { return f.id; });
+  }
+  // รูปย่อ (โฟลเดอร์ย่อยของ rotation) พลาดได้ ไม่ทำให้รูปจริงพัง
+  function uploadThumb(e, name, blob) {
+    var key = 'thumb|' + e.sheetId + '|' + e.name;
+    if (!ready[key]) {
+      ready[key] = photoFolder(e).then(function (folder) { return ensureFolder(THUMB_FOLDER, folder); });
+      ready[key].catch(function () { delete ready[key]; });
+    }
+    return ready[key].then(function (folder) { return uploadJpeg(name, folder, blob); });
+  }
+  function trash(id) { return driveJson('PATCH', DRIVE_API + '/' + encodeURIComponent(id), { trashed: true }); }
+  // เติมรูปย่อให้รูปที่อัปไว้ก่อนมีรูปย่อ
+  function setThumb(rotationId, id, blob) {
+    var e = entryFor(rotationId), sid = e.sheetId;
+    function find() { return readPhotos(sid).then(function (list) { return (list || []).filter(function (x) { return x.id === id; })[0]; }); }
+    return find().then(function (p) {
+      if (!p || p.thumb) return p ? p.thumb : '';
+      return uploadThumb(e, p.name, blob).then(function (thumb) {
+        return find().then(function (now) { // เลขแถวล่าสุด เผื่อมีการลบระหว่างอัป
+          if (!now) return trash(thumb).then(function () { return ''; });
+          return valuesBatchUpdate(sid, [{ range: PHOTOS + '!F1', values: [[PHOTO_HEADERS[5]]] }, { range: PHOTOS + '!F' + now.row, values: [[thumb]] }])
+            .then(function () { return thumb; });
+        });
+      });
+    });
+  }
   function addPhoto(rotationId, hn, stamp, blob, opt) {
     opt = opt || {};
     var e = entryFor(rotationId), sid = e.sheetId, now = new Date(env.now());
@@ -321,23 +354,23 @@
     if (opt.resumed) {
       return readPhotos(sid).then(function (list) {
         var had = (list || []).filter(function (x) { return x.name === name; })[0];
-        return had ? { id: had.id, hn: had.hn, stamp: had.stamp, name: had.name } : addPhoto(rotationId, hn, stamp, blob, { key: opt.key, onProgress: opt.onProgress });
+        return had ? { id: had.id, hn: had.hn, stamp: had.stamp, name: had.name, thumb: had.thumb } : addPhoto(rotationId, hn, stamp, blob, { key: opt.key, thumb: opt.thumb, onProgress: opt.onProgress });
       });
     }
+    var thumbId = '';
     return photoFolder(e)
-      .then(function (folder) {
-        var b = 'wnphoto';
-        var body = new Blob(['--' + b + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' + JSON.stringify({ name: name, parents: [folder] }) +
-          '\r\n--' + b + '\r\nContent-Type: image/jpeg\r\n\r\n', blob, '\r\n--' + b + '--']);
-        return driveReq('POST', DRIVE_UPLOAD, body, 'multipart/related; boundary=' + b, false, opt.onProgress).then(function (r) { return r.json(); });
-      })
-      .then(function (f) {
-        return req('POST', BASE + '/' + sid + '/values/' + rng(PHOTOS + '!A1') + ':append?valueInputOption=RAW&insertDataOption=INSERT_ROWS',
-          { values: [[hn, key, f.id, name, C.noteStamp(now)]] })
-          .then(function () { return { id: f.id, hn: hn, stamp: key, name: name }; })
+      .then(function (folder) { return uploadJpeg(name, folder, blob, opt.onProgress); })
+      .then(function (fileId) {
+        var small = opt.thumb ? uploadThumb(e, name, opt.thumb).catch(function () { return ''; }) : Promise.resolve('');
+        return small.then(function (t) {
+          thumbId = t;
+          return req('POST', BASE + '/' + sid + '/values/' + rng(PHOTOS + '!A1') + ':append?valueInputOption=RAW&insertDataOption=INSERT_ROWS',
+            { values: [[hn, key, fileId, name, C.noteStamp(now), thumbId]] });
+        })
+          .then(function () { return { id: fileId, hn: hn, stamp: key, name: name, thumb: thumbId }; })
           .catch(function (err) { // จดลง sheet ไม่ได้: ไม่ทิ้งไฟล์ค้างใน Drive (กดส่งใหม่จะได้ไม่ซ้ำ)
             ready = {};
-            return driveJson('PATCH', DRIVE_API + '/' + f.id, { trashed: true }).catch(function () {}).then(function () { throw err; });
+            return Promise.all([fileId, thumbId].filter(Boolean).map(function (x) { return trash(x).catch(function () {}); })).then(function () { throw err; });
           });
       }).catch(function (err) { ready = {}; throw err; });
   }
@@ -345,9 +378,13 @@
   // ลบ = ย้ายไฟล์ไปถังขยะของ Drive (กู้คืนได้) และล้างแถวใน Photos
   function deletePhoto(rotationId, id) {
     var sid = entryFor(rotationId).sheetId;
-    return driveJson('PATCH', DRIVE_API + '/' + encodeURIComponent(id), { trashed: true }).then(function () { return readPhotos(sid); }).then(function (list) {
-      return valuesBatchUpdate(sid, (list || []).filter(function (x) { return x.id === id; }).map(function (x) {
-        return { range: PHOTOS + '!A' + x.row + ':E' + x.row, values: [['', '', '', '', '']] };
+    function mine() { return readPhotos(sid).then(function (list) { return (list || []).filter(function (x) { return x.id === id; }); }); }
+    return trash(id).then(mine).then(function (rows) {
+      var thumbs = rows.map(function (x) { return x.thumb; }).filter(Boolean);
+      return Promise.all(thumbs.map(function (t) { return trash(t).catch(function () {}); })).then(mine);
+    }).then(function (rows) {
+      return valuesBatchUpdate(sid, rows.map(function (x) {
+        return { range: PHOTOS + '!A' + x.row + ':F' + x.row, values: [['', '', '', '', '', '']] };
       }));
     });
   }
@@ -658,7 +695,7 @@
   }
 
   var fns = {
-    loadAll: loadAll, loadRow: loadRow, loadPhotos: loadPhotos, addPhoto: addPhoto, photoBlob: photoBlob, deletePhoto: deletePhoto, relinkPhotos: relinkPhotos, savePatient: savePatient, addWard: addWard, addStaff: addStaff,
+    loadAll: loadAll, loadRow: loadRow, loadPhotos: loadPhotos, addPhoto: addPhoto, photoBlob: photoBlob, deletePhoto: deletePhoto, setThumb: setThumb, relinkPhotos: relinkPhotos, savePatient: savePatient, addWard: addWard, addStaff: addStaff,
     getWardUsage: getWardUsage, renameWard: renameWard, deleteWard: deleteWard,
     getStaffUsage: getStaffUsage, renameStaff: renameStaff, deleteStaff: deleteStaff,
     getRotations: getRotations, switchRotation: switchRotation, archiveRotation: archiveRotation,
