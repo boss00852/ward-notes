@@ -91,7 +91,8 @@ body.uploading #app{padding-bottom:110px}
 .vload{color:#fff;text-align:center;padding:12px}
 .viewer img.preview{filter:blur(2px)}
 .viewer .vbar{display:flex;gap:10px;padding:12px 16px calc(12px + env(safe-area-inset-bottom))}
-.viewer .vbar button{flex:1}
+.viewer .vbar button{flex:1 1 0;min-width:0;height:52px;border-radius:14px;border:1px solid #555;background:#222;color:#fff;font:600 16px/1 inherit;cursor:pointer}
+.viewer .vbar button.del{border-color:#c2554a;color:#ff8a7d}
 .seg button.allergic.on{background:var(--danger);color:var(--card)}
 .empty{padding:48px 16px;text-align:center;color:var(--muted);font-size:15px}
 
@@ -148,12 +149,12 @@ body.uploading #app{padding-bottom:110px}
 <div id="toast" class="toast hidden"></div>
 <div id="upbar" class="upbar hidden" role="status" aria-live="polite"></div>
 
-<script src="core.js?v=r38"></script>
-<script src="config.js?v=r38"></script>
-<script src="auth.js?v=r38"></script>
-<script src="api.js?v=r38"></script>
-<script src="queue.js?v=r38"></script>
-<script>if (/[?&]mock=1/.test(location.search)) document.write('<script src="mock.js?v=r38"><\/script>');</script>
+<script src="core.js?v=r40"></script>
+<script src="config.js?v=r40"></script>
+<script src="auth.js?v=r40"></script>
+<script src="api.js?v=r40"></script>
+<script src="queue.js?v=r40"></script>
+<script>if (/[?&]mock=1/.test(location.search)) document.write('<script src="mock.js?v=r40"><\/script>');</script>
 <script>
 (function () {
   var m = /[?&]mock=1/.test(location.search) ? WNMock.create() : null;
@@ -484,14 +485,14 @@ body.uploading #app{padding-bottom:110px}
   }
   function thumbs(list) { return list.length ? '<div class="phg">' + list.map(thumb).join('') + '</div>' : ''; }
   function entryKey(n) { var s = n.orig !== undefined ? n.orig : (n.date ? n.date + ' ' + n.time : ''); return s ? WN.stampKey(s) : ''; }
-  function photosOf(key) { return (S.edit.photos || []).filter(function (p) { return key && WN.stampKey(p.stamp) === key; }); }
+  function photosOf(key) { return (S.edit.photos || []).filter(function (p) { return key && !deleting[p.id] && WN.stampKey(p.stamp) === key; }); }
   // จดสองครั้งในนาทีเดียวกัน: หัววันเวลาซ้ำ ให้รูปแสดงใต้รายการแรกรายการเดียว
   var shownKeys = {};
   function takePhotos(key) { if (shownKeys[key]) return ''; shownKeys[key] = 1; return thumbs(photosOf(key)) + queuedThumbs(key); }
   function otherPhotos() {
     var keys = {};
     (S.edit.entries || []).forEach(function (n) { if (!n.removed && entryKey(n)) keys[entryKey(n)] = 1; });
-    var list = (S.edit.photos || []).filter(function (p) { return !keys[WN.stampKey(p.stamp)]; });
+    var list = (S.edit.photos || []).filter(function (p) { return !deleting[p.id] && !keys[WN.stampKey(p.stamp)]; });
     return list.length ? '<div class="f"><span>รูปอื่นๆ (ไม่ตรงกับบันทึกใด)</span>' + thumbs(list) + '</div>' : '';
   }
   /* ---------- คิวส่งรูป + แถบความคืบหน้า ---------- */
@@ -675,13 +676,28 @@ body.uploading #app{padding-bottom:110px}
     }).catch(function (err) { e.shrinking--; toast(err.message); });
   }
   var viewer = null;
+  // ลบ: เอาออกจากจอทันที แล้วลบใน Drive/sheet ต่อเบื้องหลังทีละรูป พลาดก็เอากลับมาแสดง
+  var deleting = {}, deleteChain = Promise.resolve();
+  function redraw() { if (S.edit && S.view === 'form') { readForm(); renderKeepFocus(); } }
+  function deletePhoto(id) {
+    var rid = S.rotationId;
+    deleting[id] = true; redraw(); toast('กำลังลบรูป…');
+    deleteChain = deleteChain.then(function () {
+      return call('deletePhoto', rid, id).then(function () {
+        if (S.edit) S.edit.photos = (S.edit.photos || []).filter(function (p) { return p.id !== id; });
+        delete sessionNew[id];
+        Object.keys(photoIndex).forEach(function (r) { photoIndex[r] = photoIndex[r].filter(function (p) { return p.id !== id; }); }); indexSave();
+        delete deleting[id]; redraw(); toast('ลบรูปแล้ว');
+      }).catch(function (err) { delete deleting[id]; redraw(); toast('ลบรูปไม่สำเร็จ: ' + err.message); });
+    });
+  }
   function closeViewer() { if (viewer) viewer.remove(); viewer = null; }
   function openViewer(id, preview) {
     closeViewer();
     var e = S.edit, armed = false;
     viewer = document.createElement('div');
     viewer.className = 'viewer';
-    viewer.innerHTML = '<img alt="รูปขนาดเต็ม"><div class="vload">กำลังโหลดรูปเต็ม…</div><div class="vbar"><button class="btn ghost" data-v="close">ปิด</button><button class="btn sm warn" data-v="del">ลบรูป</button></div>';
+    viewer.innerHTML = '<img alt="รูปขนาดเต็ม"><div class="vload">กำลังโหลดรูปเต็ม…</div><div class="vbar"><button type="button" data-v="close">ปิด</button><button type="button" class="del" data-v="del">ลบรูป</button></div>';
     var img = viewer.querySelector('img'), note = viewer.querySelector('.vload');
     var full = function (u) { img.src = u; img.classList.remove('preview'); note.remove(); };
     if (photoUrls[id]) full(photoUrls[id]);
@@ -697,13 +713,7 @@ body.uploading #app{padding-bottom:110px}
       if (!b) return;
       if (b.getAttribute('data-v') === 'close') { closeViewer(); return; }
       if (!armed) { armed = true; b.textContent = 'ยืนยันลบรูป?'; return; }
-      b.disabled = true;
-      call('deletePhoto', S.rotationId, id).then(function () {
-        e.photos = (e.photos || []).filter(function (p) { return p.id !== id; });
-        delete sessionNew[id];
-        Object.keys(photoIndex).forEach(function (r) { photoIndex[r] = photoIndex[r].filter(function (p) { return p.id !== id; }); }); indexSave();
-        closeViewer(); toast('ลบรูปแล้ว'); if (S.edit === e && S.view === 'form') { readForm(); renderKeepFocus(); }
-      }).catch(function (err) { b.disabled = false; toast(err.message); });
+      closeViewer(); deletePhoto(id);
     });
     document.body.appendChild(viewer);
   }
@@ -1287,6 +1297,7 @@ body.uploading #app{padding-bottom:110px}
   app.addEventListener('input', function (ev) {
     if (S.view === 'form' && ev.target.getAttribute && (ev.target.getAttribute('data-f') || ev.target.getAttribute('data-n') || ev.target.getAttribute('data-nd') || ev.target.getAttribute('data-nt'))) {
       clearTimeout(draftTimer);
+      if (S.edit) S.edit.touched = true;
       draftTimer = setTimeout(function () { if (S.view === 'form' && S.edit) { readForm(); draftSave(); var w = document.getElementById('notewarn'); if (w) w.innerHTML = noteWarn(); } }, 400);
     }
     var rk = ev.target.getAttribute && ev.target.getAttribute('data-r');
@@ -1480,7 +1491,7 @@ body.uploading #app{padding-bottom:110px}
       if (v === 'unknown') S.edit.v.allergy = '';
       else if (v === 'none') S.edit.v.allergy = 'ไม่แพ้';
       else if (WN.allergyState(S.edit.v.allergy) !== 'yes') S.edit.v.allergy = '';
-      draftSave(); renderKeepFocus();
+      S.edit.touched = true; draftSave(); renderKeepFocus();
     }
     else if (act === 'driveon') {
       var ed = S.edit; ed.photoErr = '';
@@ -1508,6 +1519,51 @@ body.uploading #app{padding-bottom:110px}
       }).catch(function (err) { S.error = err.message; render(); });
     }
   });
+
+  /* ---------- ปุ่มย้อนกลับของมือถือ ---------- */
+  // ทุกหน้าที่ลึกลงไปมีประวัติหนึ่งชั้น: ย้อนกลับ = ถอยทีละหน้า หน้าหลักต้องกดสองครั้งจึงออกจากแอป
+  var navIgnore = false, exitTimer = null;
+  function navLevel() {
+    if (viewer) return 2;
+    if (S.view === 'wards') return 2;
+    return app.querySelector('[data-act="back"]') ? 1 : 0;
+  }
+  function navDepth() { return (history.state && history.state.wn) || 0; }
+  function navSync() {
+    if (navIgnore || exitTimer) return;
+    var want = navLevel() + 1, d = navDepth();
+    if (d < want) { for (var i = d + 1; i <= want; i++) history.pushState({ wn: i }, ''); }
+    else if (d > want) { navIgnore = true; history.go(want - d); }
+  }
+  function endExit() { clearTimeout(exitTimer); exitTimer = null; }
+  function stepBack() {
+    if (viewer) { closeViewer(); return; }
+    var btn = app.querySelector('[data-act="wmback"]') || app.querySelector('[data-act="back"]');
+    if (!btn) return;
+    var e = S.view === 'form' && S.edit;
+    if (e) {
+      if (S.saving) { toast('กำลังบันทึก รอสักครู่'); return; }
+      var unsaved = e.touched || e.noteDirty || (e.pending && e.pending.length);
+      if (unsaved && !(e.backAt && Date.now() - e.backAt < 3000)) { e.backAt = Date.now(); toast('ยังไม่ได้บันทึก กดย้อนกลับอีกครั้งเพื่อทิ้ง'); return; }
+      e.leaveOk = true;
+    }
+    btn.click();
+  }
+  if (window.history && history.pushState) {
+    history.replaceState({ wn: 0 }, '');
+    document.addEventListener('click', function () { endExit(); setTimeout(navSync, 0); });
+    window.addEventListener('popstate', function () {
+      if (navIgnore) { navIgnore = false; return; }
+      if (navLevel() === 0) {
+        var d = navDepth();
+        if (d > 0) { navIgnore = true; history.go(-d); }
+        toast('กดย้อนกลับอีกครั้งเพื่อออกจากแอป');
+        endExit(); exitTimer = setTimeout(function () { endExit(); navSync(); }, 2500);
+        return;
+      }
+      stepBack(); setTimeout(navSync, 0);
+    });
+  }
 
   // รูปค้างจากครั้งก่อน: มีสิทธิ์อยู่แล้วส่งต่อเลย ไม่มีก็รอให้กด "ส่งต่อ"
   queue.load().then(function () { if (queue.items().length && authHas('haveDrive')) queue.start(); });
