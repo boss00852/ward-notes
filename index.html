@@ -89,6 +89,7 @@ body.uploading #app{padding-bottom:110px}
 .viewer{position:fixed;inset:0;z-index:50;background:#000;display:flex;flex-direction:column}
 .viewer img{flex:1;min-height:0;width:100%;object-fit:contain}
 .vload{color:#fff;text-align:center;padding:12px}
+.viewer img.preview{filter:blur(2px)}
 .viewer .vbar{display:flex;gap:10px;padding:12px 16px calc(12px + env(safe-area-inset-bottom))}
 .viewer .vbar button{flex:1}
 .seg button.allergic.on{background:var(--danger);color:var(--card)}
@@ -147,12 +148,12 @@ body.uploading #app{padding-bottom:110px}
 <div id="toast" class="toast hidden"></div>
 <div id="upbar" class="upbar hidden" role="status" aria-live="polite"></div>
 
-<script src="core.js?v=r37"></script>
-<script src="config.js?v=r37"></script>
-<script src="auth.js?v=r37"></script>
-<script src="api.js?v=r37"></script>
-<script src="queue.js?v=r37"></script>
-<script>if (/[?&]mock=1/.test(location.search)) document.write('<script src="mock.js?v=r37"><\/script>');</script>
+<script src="core.js?v=r38"></script>
+<script src="config.js?v=r38"></script>
+<script src="auth.js?v=r38"></script>
+<script src="api.js?v=r38"></script>
+<script src="queue.js?v=r38"></script>
+<script>if (/[?&]mock=1/.test(location.search)) document.write('<script src="mock.js?v=r38"><\/script>');</script>
 <script>
 (function () {
   var m = /[?&]mock=1/.test(location.search) ? WNMock.create() : null;
@@ -161,15 +162,21 @@ body.uploading #app{padding-bottom:110px}
   window.WNServer = WNApi.createServer(m
     ? { core: WN, fetch: m.fetch, auth: auth, storage: m.storage, now: Date.now }
     : { core: WN, fetch: window.fetch.bind(window), auth: auth, storage: window.localStorage, now: Date.now,
-      // อัปรูปด้วย XHR เพราะ fetch บอกความคืบหน้าของการส่งไม่ได้
+      // รับส่งรูปด้วย XHR เพราะ fetch บอกความคืบหน้าของการอัปไม่ได้
       upload: function (url, init, onProgress) {
         return new Promise(function (resolve, reject) {
-          var x = new XMLHttpRequest();
+          var x = new XMLHttpRequest(), get = init.method === 'GET';
           x.open(init.method, url);
           Object.keys(init.headers).forEach(function (k) { x.setRequestHeader(k, init.headers[k]); });
-          x.upload.onprogress = function (ev) { onProgress(ev.loaded); };
+          if (get) { x.responseType = 'blob'; x.onprogress = function (ev) { onProgress(ev.loaded, ev.lengthComputable ? ev.total : 0); }; }
+          else x.upload.onprogress = function (ev) { onProgress(ev.loaded); };
           x.timeout = 180000;
-          x.onload = function () { resolve({ ok: x.status >= 200 && x.status < 300, status: x.status, json: function () { return Promise.resolve().then(function () { return JSON.parse(x.responseText); }); } }); };
+          x.onload = function () {
+            var text = function () { return get ? x.response.text() : Promise.resolve(x.responseText); };
+            resolve({ ok: x.status >= 200 && x.status < 300, status: x.status,
+              json: function () { return text().then(function (t) { return JSON.parse(t); }); },
+              blob: function () { return Promise.resolve(x.response); } });
+          };
           x.onerror = x.ontimeout = function () { reject(new Error('เน็ตหลุดหรือช้าเกินไป')); };
           x.send(init.body);
         });
@@ -259,7 +266,35 @@ body.uploading #app{padding-bottom:110px}
       return d && Array.isArray(d.patients) && Array.isArray(d.wards) && Array.isArray(d.staffs) && Array.isArray(d.rotations) && d.rotationId ? o : null;
     } catch (e) { return null; }
   }
-  function cacheClear() { try { localStorage.removeItem(CACHE_KEY); } catch (e) { /* ignore */ } draftClear(); }
+  function cacheClear() { try { localStorage.removeItem(CACHE_KEY); localStorage.removeItem(PHOTO_KEY); } catch (e) { /* ignore */ } photoIndex = {}; draftClear(); }
+
+  // รายการรูปของแต่ละ rotation (HN + หัวบันทึก + รหัสไฟล์ ไม่มีตัวรูป) จำไว้ให้กรอบรูปขึ้นทันทีที่เปิดคนไข้
+  var PHOTO_KEY = 'wn_photos', photoIndex = {}, sessionNew = {};
+  if (cacheOn()) { try { photoIndex = JSON.parse(localStorage.getItem(PHOTO_KEY) || '{}') || {}; } catch (e) { photoIndex = {}; } }
+  function indexSave() {
+    if (!cacheOn()) return;
+    try { localStorage.setItem(PHOTO_KEY, JSON.stringify(photoIndex)); } catch (e) { /* เต็ม: ข้ามไป */ }
+  }
+  function indexFor(rid, hn) { return (photoIndex[rid] || []).filter(function (p) { return hn && p.hn === hn; }); }
+  function indexPut(rid, hn, list) { photoIndex[rid] = (photoIndex[rid] || []).filter(function (p) { return p.hn !== hn; }).concat(list); indexSave(); }
+  function withSession(list, mine) { // รูปที่เพิ่งอัปอาจยังไม่อยู่ในผลที่อ่านมา
+    return list.concat(mine.filter(function (p) { return sessionNew[p.id] && !list.some(function (x) { return x.id === p.id; }); }));
+  }
+  function sameList(a, b) { var k = function (l) { return l.map(function (p) { return p.id + '|' + p.stamp + '|' + (p.thumb || ''); }).sort().join(); }; return k(a) === k(b); }
+  function showPhotos(e, list) {
+    var changed = !sameList(e.photos || [], list);
+    e.photos = list;
+    if (changed && S.edit === e && S.view === 'form') { readForm(); renderKeepFocus(); }
+  }
+  function refreshIndex() {
+    var rid = S.rotationId;
+    if (!rid || !authHas('driveOn')) return;
+    call('loadAllPhotos', rid).then(function (all) {
+      photoIndex[rid] = withSession(all, photoIndex[rid] || []); indexSave();
+      var e = S.edit;
+      if (e && e.row && S.rotationId === rid && S.view === 'form') showPhotos(e, indexFor(rid, String(ident(e).hn || '')));
+    }).catch(function () { /* โหลดรายคนอีกทีตอนเปิดคนไข้ */ });
+  }
 
   // ร่างฟอร์มที่ยังไม่ได้บันทึก (เก็บในเครื่อง) กันข้อความหายเมื่อรีเฟรช/เบราว์เซอร์ปิดหน้า กู้คืนได้จากหน้ารายการ
   var DRAFT_KEY = 'wn_draft_v1', draftTimer = null;
@@ -301,7 +336,7 @@ body.uploading #app{padding-bottom:110px}
       if (S.writeSeq !== seq) return load(true); // มีการบันทึกเสร็จระหว่างที่รอ: ข้อมูลนี้อาจยังไม่รวมค่าใหม่ อย่าเอามาทับ
       S.timing = 'โหลด ' + fmtMs(performance.now() - t0) + ' (server ' + fmtMs(d.ms) + ') · ' + d.patients.length + ' แถว';
       S.data = d; S.rotationId = d.rotationId; S.loading = false; S.error = '';
-      S.refreshing = false; S.fromCache = false; S.loadedAt = Date.now(); cacheSave();
+      S.refreshing = false; S.fromCache = false; S.loadedAt = Date.now(); cacheSave(); refreshIndex();
       if (!d.rotationId && S.view === 'list') { S.timing = ''; openRot(); return; } // ยังไม่มี rotation: ไปหน้าเพิ่ม rotation
       if (S.view !== 'form') render(); // อย่า render ทับฟอร์มที่กำลังพิมพ์อยู่
     }).catch(function (e) {
@@ -393,7 +428,7 @@ body.uploading #app{padding-bottom:110px}
     return call('loadAll', rid).then(function (d) {
       S.refreshing = false;
       if (S.writeSeq !== seq || S.rotationId !== rid || d.rotationId !== rid) return;
-      S.data = d; S.fromCache = false; S.loadedAt = Date.now(); cacheSave();
+      S.data = d; S.fromCache = false; S.loadedAt = Date.now(); cacheSave(); refreshIndex();
       if (S.view === 'list') renderKeepList();
     }).catch(function () {
       S.refreshing = false;
@@ -432,14 +467,13 @@ body.uploading #app{padding-bottom:110px}
   var photoUrls = {}, PHOTO_MAX = 2000, THUMB_MAX = 320; // photoUrls: รูปที่โหลดแล้ว (อยู่ในหน่วยความจำเท่านั้น)
   function authHas(fn) { return window.WNAuthState[fn] ? window.WNAuthState[fn]() : false; }
   function loadPhotos() {
-    var e = S.edit;
+    var e = S.edit, rid = S.rotationId;
     if (!e || !e.row || !e.orig.hn) return;
     e.photoErr = '';
-    call('loadPhotos', S.rotationId, e.orig.hn).then(function (list) {
-      // รูปที่เพิ่งอัปในฟอร์มนี้อาจยังไม่อยู่ในผลที่อ่านมา
-      (e.photos || []).forEach(function (p) { if (!list.some(function (x) { return x.id === p.id; })) list.push(p); });
-      e.photos = list;
-      if (S.edit === e && S.view === 'form' && list.length) renderKeepFocus();
+    call('loadPhotos', rid, e.orig.hn).then(function (list) {
+      list = withSession(list, e.photos || []);
+      indexPut(rid, e.orig.hn, list);
+      showPhotos(e, list);
     }).catch(function (err) { e.photoErr = err.message; if (S.edit === e && S.view === 'form') renderKeepFocus(); });
   }
   var photoFail = {}; // รูปที่โหลดไม่ได้: ไม่ลองเองซ้ำ รอให้แตะ
@@ -477,7 +511,9 @@ body.uploading #app{padding-bottom:110px}
     var e = S.edit;
     if (photo) {
       if (item.url) { photoUrls[photo.id] = item.url; if (photo.thumb) photoUrls[photo.thumb] = item.url; }
-      if (e && item.rotationId === S.rotationId && String(ident(e).hn || '') === item.hn) (e.photos || (e.photos = [])).push(photo);
+      sessionNew[photo.id] = true;
+      (photoIndex[item.rotationId] || (photoIndex[item.rotationId] = [])).push(photo); indexSave();
+      if (e && item.rotationId === S.rotationId && String(ident(e).hn || '') === item.hn) (e.photos || (e.photos = [])).push(Object.assign({}, photo));
       if (!queue.items().length) toast('อัปรูปแล้ว');
     }
     drawBar();
@@ -549,15 +585,20 @@ body.uploading #app{padding-bottom:110px}
   }
   // รูปเล็กที่ยังไม่มีข้อมูล: โหลดเฉพาะเมื่อมีสิทธิ์อยู่แล้ว (ไม่เปิดหน้าต่างลงชื่อเข้าใช้เอง)
   var photoLoading = {};
-  function fetchPhoto(id) { // ไม่รอเกิน 30 วินาที (คำขอที่ค้างหลังพับแอปจะได้ไม่ทำให้รูปว่างตลอด)
+  var photoWatch = {}; // ผู้รอฟังเปอร์เซ็นต์ของรูปที่กำลังโหลด
+  function fetchPhoto(id, onProgress) { // เลิกรอเมื่อไม่มีข้อมูลเข้ามาเลย 30 วินาที
     if (photoUrls[id]) return Promise.resolve(photoUrls[id]);
+    if (onProgress) photoWatch[id] = onProgress;
     if (photoLoading[id]) return photoLoading[id];
-    var timer;
-    var slow = new Promise(function (resolve, reject) { timer = setTimeout(function () { reject(new Error('โหลดรูปนานเกินไป ตรวจสัญญาณเน็ต')); }, 30000); });
-    photoLoading[id] = Promise.race([call('photoBlob', id), slow]).then(function (b) {
+    var timer, fail;
+    var slow = new Promise(function (resolve, reject) { fail = reject; });
+    var arm = function () { clearTimeout(timer); timer = setTimeout(function () { fail(new Error('โหลดรูปนานเกินไป ตรวจสัญญาณเน็ต')); }, 30000); };
+    arm();
+    var got = call('photoBlob', id, function (loaded, total) { arm(); if (photoWatch[id]) photoWatch[id](loaded, total); });
+    photoLoading[id] = Promise.race([got, slow]).then(function (b) {
       delete photoFail[id]; photoUrls[id] = URL.createObjectURL(b); return photoUrls[id];
     }).catch(function (err) { photoFail[id] = err.message; throw err; })
-      .finally(function () { clearTimeout(timer); delete photoLoading[id]; });
+      .finally(function () { clearTimeout(timer); delete photoLoading[id]; delete photoWatch[id]; });
     return photoLoading[id];
   }
   function paintThumb(id) {
@@ -586,12 +627,12 @@ body.uploading #app{padding-bottom:110px}
       return window.fetch(photoUrls[id]).then(function (r) { return r.blob(); })
         .then(function (b) { return shrink(b, THUMB_MAX, 0.7); })
         .then(function (t) { URL.revokeObjectURL(t.url); return call('setThumb', rid, id, t.blob); })
-        .then(function (thumbId) { if (thumbId) { photoUrls[thumbId] = photoUrls[id]; p.thumb = thumbId; } })
+        .then(function (thumbId) { if (!thumbId) return; photoUrls[thumbId] = photoUrls[id]; p.thumb = thumbId; (photoIndex[rid] || []).forEach(function (x) { if (x.id === id) x.thumb = thumbId; }); indexSave(); })
         .catch(function () { /* ไม่สำเร็จก็แค่ช้าเท่าเดิม ลองใหม่ครั้งหน้าที่เปิดแอป */ });
     });
   }
   function tapPhoto(full, id) { // มีรูปเล็กแล้ว = ดูเต็มจอ ยังไม่มี = ขอสิทธิ์/โหลดใหม่
-    if (photoUrls[id]) { openViewer(full); return; }
+    if (photoUrls[id]) { openViewer(full, id); return; }
     var go = function () {
       delete photoFail[id]; paintThumb(id);
       fetchPhoto(id).then(function () { paintThumb(id); if (S.view === 'form') fillPhotos(); }, function (err) { paintThumb(id); toast(err.message); });
@@ -635,16 +676,22 @@ body.uploading #app{padding-bottom:110px}
   }
   var viewer = null;
   function closeViewer() { if (viewer) viewer.remove(); viewer = null; }
-  function openViewer(id) {
+  function openViewer(id, preview) {
     closeViewer();
     var e = S.edit, armed = false;
     viewer = document.createElement('div');
     viewer.className = 'viewer';
     viewer.innerHTML = '<img alt="รูปขนาดเต็ม"><div class="vload">กำลังโหลดรูปเต็ม…</div><div class="vbar"><button class="btn ghost" data-v="close">ปิด</button><button class="btn sm warn" data-v="del">ลบรูป</button></div>';
     var img = viewer.querySelector('img'), note = viewer.querySelector('.vload');
-    img.onload = function () { note.remove(); };
-    if (photoUrls[id]) img.src = photoUrls[id];
-    else fetchPhoto(id).then(function (u) { img.src = u; }).catch(function (err) { note.textContent = err.message; });
+    var full = function (u) { img.src = u; img.classList.remove('preview'); note.remove(); };
+    if (photoUrls[id]) full(photoUrls[id]);
+    else { // เห็นรูปย่อก่อน แล้วชัดขึ้นเมื่อรูปเต็มมา
+      if (photoUrls[preview]) { img.src = photoUrls[preview]; img.classList.add('preview'); }
+      delete photoFail[id];
+      fetchPhoto(id, function (loaded, total) {
+        note.textContent = 'กำลังโหลดรูปเต็ม… ' + (total ? Math.min(99, Math.round(loaded / total * 100)) + '%' : Math.round(loaded / 1024) + ' KB');
+      }).then(full).catch(function (err) { note.textContent = err.message; });
+    }
     viewer.addEventListener('click', function (ev) {
       var b = ev.target.closest('[data-v]');
       if (!b) return;
@@ -653,6 +700,8 @@ body.uploading #app{padding-bottom:110px}
       b.disabled = true;
       call('deletePhoto', S.rotationId, id).then(function () {
         e.photos = (e.photos || []).filter(function (p) { return p.id !== id; });
+        delete sessionNew[id];
+        Object.keys(photoIndex).forEach(function (r) { photoIndex[r] = photoIndex[r].filter(function (p) { return p.id !== id; }); }); indexSave();
         closeViewer(); toast('ลบรูปแล้ว'); if (S.edit === e && S.view === 'form') { readForm(); renderKeepFocus(); }
       }).catch(function (err) { b.disabled = false; toast(err.message); });
     });
@@ -810,6 +859,7 @@ body.uploading #app{padding-bottom:110px}
       S.edit.v.sex = 'ชาย';
       S.edit.v.consultDate = Core.todayDMY();
     }
+    if (p) S.edit.photos = indexFor(S.rotationId, p.hn || '').map(function (x) { return Object.assign({}, x); });
     S.view = 'form'; S.error = ''; S.addingWard = false; S.addingStaff = false;
     render(); window.scrollTo(0, 0);
     refreshRow();

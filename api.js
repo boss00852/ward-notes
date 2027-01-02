@@ -286,6 +286,9 @@
       throw e;
     });
   }
+  function loadAllPhotos(rotationId) {
+    return readPhotos(entryFor(rotationId).sheetId).then(function (list) { return list || []; });
+  }
   function loadPhotos(rotationId, hn) {
     var sid = entryFor(rotationId).sheetId;
     return readPhotos(sid).then(function (list) {
@@ -374,7 +377,7 @@
           });
       }).catch(function (err) { ready = {}; throw err; });
   }
-  function photoBlob(id) { return driveReq('GET', DRIVE_API + '/' + encodeURIComponent(id) + '?alt=media').then(function (r) { return r.blob(); }); }
+  function photoBlob(id, onProgress) { return driveReq('GET', DRIVE_API + '/' + encodeURIComponent(id) + '?alt=media', undefined, '', false, onProgress).then(function (r) { return r.blob(); }); }
   // ลบ = ย้ายไฟล์ไปถังขยะของ Drive (กู้คืนได้) และล้างแถวใน Photos
   function deletePhoto(rotationId, id) {
     var sid = entryFor(rotationId).sheetId;
@@ -695,7 +698,7 @@
   }
 
   var fns = {
-    loadAll: loadAll, loadRow: loadRow, loadPhotos: loadPhotos, addPhoto: addPhoto, photoBlob: photoBlob, deletePhoto: deletePhoto, setThumb: setThumb, relinkPhotos: relinkPhotos, savePatient: savePatient, addWard: addWard, addStaff: addStaff,
+    loadAll: loadAll, loadRow: loadRow, loadPhotos: loadPhotos, loadAllPhotos: loadAllPhotos, addPhoto: addPhoto, photoBlob: photoBlob, deletePhoto: deletePhoto, setThumb: setThumb, relinkPhotos: relinkPhotos, savePatient: savePatient, addWard: addWard, addStaff: addStaff,
     getWardUsage: getWardUsage, renameWard: renameWard, deleteWard: deleteWard,
     getStaffUsage: getStaffUsage, renameStaff: renameStaff, deleteStaff: deleteStaff,
     getRotations: getRotations, switchRotation: switchRotation, archiveRotation: archiveRotation,
