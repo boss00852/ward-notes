@@ -8,7 +8,7 @@
   'use strict';
   opts = opts || {};
   var BASE = 'https://sheets.googleapis.com/v4/spreadsheets';
-  var HEADERS = ['สถานะ', 'หมายเหตุ', 'วันรับ consult', 'วันที่ผ่า', 'ward ที่อยู่', 'HN', 'ชื่อ', 'เพศ', 'อายุ', 'Diagnosis', 'Operation/Management', 'Anes', 'staff'];
+  var HEADERS = ['สถานะ', 'หมายเหตุ', 'วันรับ consult', 'วันที่ผ่า', 'ward ที่อยู่', 'HN', 'ชื่อ', 'เพศ', 'อายุ', 'Diagnosis', 'Operation/Management', 'Anes', 'staff', 'U/D', 'แพ้ยา'];
   var store = {}, counter = 0, calls = [];
   var SEED_ID = 'MOCKSHEET000000000001';
 
@@ -25,7 +25,7 @@
   // ข้อมูลสมมติ
   newSheet(SEED_ID, 'Rotation ทดสอบ (mock)', [
     { title: 'Main', rows: [HEADERS,
-      ['in service', 'ติดตามแผล', daysAgo(5), daysAgo(3), 'ENT ชั้น 11', '100001', 'สมชาย ตัวอย่าง', 'ชาย', '45', 'Mandible fracture', 'ORIF mandible', 'GA', 'ทพ.ตัวอย่าง ก'],
+      ['in service', 'ติดตามแผล', daysAgo(5), daysAgo(3), 'ENT ชั้น 11', '100001', 'สมชาย ตัวอย่าง', 'ชาย', '45', 'Mandible fracture', 'ORIF mandible', 'GA', 'ทพ.ตัวอย่าง ก', 'HT, DM type 2', 'Penicillin (ผื่น)'],
       ['in service', '', daysAgo(2), '', 'Trauma ชั้น 8', '100002', 'สมหญิง ทดสอบ', 'หญิง', '32.5', 'Odontogenic infection', '', '', 'ทพ.ตัวอย่าง ข'],
       ['off service', 'จำหน่ายแล้ว', daysAgo(20), daysAgo(18), 'ENT ชั้น 11', '100003', 'ทดลอง สมมติ', 'ชาย', '60', 'Ameloblastoma', 'Segmental mandibulectomy', 'GA', 'ทพ.ตัวอย่าง ก'],
       ['in service', '', '-', '1/1/1969', 'Ward อื่นๆ', '100004', 'ตัวอย่าง วันเพี้ยน', 'หญิง', '0.8', 'Cleft lip', '', '', ''],

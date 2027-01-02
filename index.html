@@ -70,6 +70,9 @@ h1{margin:0;font-size:24px;line-height:1.2;font-weight:700}
 .b-pod{background:var(--accent-bg);color:var(--accent-ink)}
 .b-soon{background:var(--amber-bg);color:var(--amber-ink)}
 .b-off{background:var(--gray-bg);color:var(--muted)}
+.b-allergy{background:var(--danger);color:var(--card);white-space:normal;border-radius:10px;overflow-wrap:anywhere;max-width:100%}
+.udline{font-size:14px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;align-self:stretch;min-width:0;max-width:100%}
+.seg button.allergic.on{background:var(--danger);color:var(--card)}
 .empty{padding:48px 16px;text-align:center;color:var(--muted);font-size:15px}
 
 .fab{position:fixed;right:max(20px,calc(50% - 240px));bottom:calc(24px + env(safe-area-inset-bottom));width:60px;height:60px;border:0;border-radius:30px;background:var(--accent);display:flex;align-items:center;justify-content:center;box-shadow:0 6px 18px rgba(15,118,110,.35)}
@@ -124,11 +127,11 @@ h1{margin:0;font-size:24px;line-height:1.2;font-weight:700}
 <div id="app"></div>
 <div id="toast" class="toast hidden"></div>
 
-<script src="core.js?v=r30"></script>
-<script src="config.js?v=r30"></script>
-<script src="auth.js?v=r30"></script>
-<script src="api.js?v=r30"></script>
-<script>if (/[?&]mock=1/.test(location.search)) document.write('<script src="mock.js?v=r30"><\/script>');</script>
+<script src="core.js?v=r31"></script>
+<script src="config.js?v=r31"></script>
+<script src="auth.js?v=r31"></script>
+<script src="api.js?v=r31"></script>
+<script>if (/[?&]mock=1/.test(location.search)) document.write('<script src="mock.js?v=r31"><\/script>');</script>
 <script>
 (function () {
   var m = /[?&]mock=1/.test(location.search) ? WNMock.create() : null;
@@ -148,7 +151,7 @@ h1{margin:0;font-size:24px;line-height:1.2;font-weight:700}
   var VERSION = ((document.querySelector('script[src^="core.js"]') || {}).src || '').split('?v=')[1] || '';
   var PAGE = 80; // จำนวนการ์ดที่วาดต่อครั้ง กันหน้าช้าเมื่อข้อมูลเยอะ
 
-  var FIELDS = ['status','ward','hn','name','age','sex','dx','op','anes','staff','consultDate','opDate','note'];
+  var FIELDS = ['status','ward','hn','name','age','sex','dx','op','anes','staff','consultDate','opDate','note','ud','allergy'];
   var DATE_FIELDS = { consultDate: 1, opDate: 1 };
   var S = { data: { patients: [], wards: [], staffs: [] }, status: 'in service', q: '', view: 'list', edit: null, loading: true, error: '', saving: false, addingWard: false, addingStaff: false, scroll: 0, limit: PAGE, rotationId: null, rot: null, wm: null, writeSeq: 0, draft: null, timing: '', refreshing: false, fromCache: false, cacheNote: '', awaitTap: false, loadedAt: 0, syncedAt: 0 };
   var app = document.getElementById('app');
@@ -194,9 +197,12 @@ h1{margin:0;font-size:24px;line-height:1.2;font-weight:700}
     var x = Core.pod(p.opDate);
     var opLabel = x && x.kind === 'pod' ? 'S/P: ' : 'Op: ';
     var pb = podBadge(p);
+    var al = WN.allergyState(p.allergy) === 'yes' ? String(p.allergy).trim() : '';
     return '<div class="nm">' + esc(p.name || '(ไม่มีชื่อ)') + '</div>' +
       (line ? '<div class="sub">' + esc(line) + '</div>' : '') +
+      (al ? '<span class="badge b-allergy">' + esc(al.indexOf('แพ้') === 0 ? al : 'แพ้ ' + al) + '</span>' : '') +
       (p.dx ? '<div class="topdx">Dx : ' + esc(p.dx) + '</div>' : '') +
+      (p.ud ? '<div class="udline">U/D : ' + esc(p.ud) + '</div>' : '') +
       (pb || p.op ? '<div class="toppod">' + pb + (p.op ? '<span class="topop">' + opLabel + esc(p.op) + '</span>' : '') + '</div>' : '') +
       (p.staff ? '<div class="topdx">Staff : ' + esc(p.staff) + '</div>' : '');
   }
@@ -288,7 +294,7 @@ h1{margin:0;font-size:24px;line-height:1.2;font-weight:700}
     FIELDS.forEach(function (k) {
       var was = String(e.orig[k] || ''), now = String(fresh[k] || '');
       if (was === now) return;
-      var touched = k === 'note' ? e.noteDirty : String(e.v[k] || '').trim() !== shownValue(k, was).trim();
+      var touched = k === 'note' ? e.noteDirty : String(e.v[k] || '').trim() !== shownValue(k, was).trim() || (k === 'allergy' && e.allergyYes && !String(e.v[k] || '').trim());
       if (touched) { clash.push(k); return; }
       setFromSheet(k, now); updated.push(k);
     });
@@ -299,6 +305,7 @@ h1{margin:0;font-size:24px;line-height:1.2;font-weight:700}
     var e = S.edit;
     e.orig[k] = raw; e.v[k] = shownValue(k, raw);
     if (DATE_FIELDS[k]) e.shown[k] = e.v[k];
+    if (k === 'allergy') e.allergyYes = false;
     if (k === 'note') { e.entries = null; e.editing = {}; e.confirmDel = null; e.noteDirty = false; }
   }
   function ident(e) { return e.ident || { hn: e.orig.hn || '', name: e.orig.name || '' }; }
@@ -592,6 +599,15 @@ h1{margin:0;font-size:24px;line-height:1.2;font-weight:700}
   function growfield(label, key, rows) {
     return '<label class="f"><span>' + label + '</span><textarea data-f="' + key + '" class="grow" rows="' + (rows || 1) + '">' + esc(S.edit.v[key]) + '</textarea></label>';
   }
+  // แพ้ยา 3 สถานะ: ยังไม่ถาม (ว่าง) / ไม่แพ้ / แพ้ (พิมพ์ชื่อยา)
+  function allergyMode() { return S.edit.allergyYes ? 'yes' : WN.allergyState(S.edit.v.allergy); }
+  function allergyField() {
+    var m = allergyMode();
+    var btn = function (val, label, cls) { return '<button type="button" data-act="allergy" data-v="' + val + '" aria-pressed="' + (m === val) + '" class="' + cls + (m === val ? ' on' : '') + '">' + label + '</button>'; };
+    return '<div class="f"><span>แพ้ยา</span><div class="seg" style="grid-template-columns:1fr 1fr 1fr">' +
+      btn('unknown', 'ยังไม่ถาม', '') + btn('none', 'ไม่แพ้', '') + btn('yes', 'แพ้', 'allergic') + '</div></div>' +
+      (m === 'yes' ? field('ยาที่แพ้และอาการ', 'allergy', 'text', 'autocomplete="off"') : '');
+  }
   function autosize(t) { t.style.height = 'auto'; t.style.height = Math.max(48, t.scrollHeight) + 'px'; }
   function formView() {
     var e = S.edit, v = e.v, isNew = !e.row;
@@ -619,6 +635,8 @@ h1{margin:0;font-size:24px;line-height:1.2;font-weight:700}
       '<label class="f"><span>ward ที่อยู่</span><select data-f="ward">' + wopts + '</select></label>' +
       (S.addingWard ? '<div class="addward"><input id="newward" type="text" placeholder="ชื่อ ward ใหม่" style="min-height:48px;padding:0 12px;border:1px solid var(--field);border-radius:12px;background:var(--card);font-size:16px"><button data-act="addward">เพิ่ม</button></div>' : '') +
       growfield('Diagnosis', 'dx') +
+      growfield('U/D และยาประจำ', 'ud') +
+      allergyField() +
       growfield('Operation / Management', 'op') +
       '<div class="grid2">' + field('Anes', 'anes') + staffSelect() + '</div>' +
       (S.addingStaff ? '<div class="addward"><input id="newstaff" type="text" placeholder="ชื่อ staff ใหม่" style="min-height:48px;padding:0 12px;border:1px solid var(--field);border-radius:12px;background:var(--card);font-size:16px"><button data-act="addstaff">เพิ่ม</button></div>' : '') +
@@ -678,7 +696,8 @@ h1{margin:0;font-size:24px;line-height:1.2;font-weight:700}
         else if (dc.action === 'invalid') badDates.push(k === 'consultDate' ? 'วันรับเคส' : 'วันที่ผ่า');
         return;
       }
-      var cur = String(v[k]).trim();
+      var cur = String(v[k] || '').trim(); // ร่างที่บันทึกไว้ก่อนมีช่องใหม่ จะไม่มี key
+      if (k === 'allergy' && e.allergyYes && !cur) cur = 'แพ้ (ไม่ระบุยา)';
       if (e.row) {
         if (cur === String(e.orig[k] || '').trim()) return; // ไม่เปลี่ยน ไม่แตะค่าเดิมใน sheet
       } else if (!cur) return;
@@ -1108,6 +1127,14 @@ h1{margin:0;font-size:24px;line-height:1.2;font-weight:700}
     else if (act === 'clrdate') { readForm(); S.edit.v[b.getAttribute('data-k')] = ''; render(); }
     else if (act === 'fset') { readForm(); S.edit.v[b.getAttribute('data-k')] = v; render(); }
     else if (act === 'save') { save(); }
+    else if (act === 'allergy') {
+      readForm();
+      S.edit.allergyYes = v === 'yes';
+      if (v === 'unknown') S.edit.v.allergy = '';
+      else if (v === 'none') S.edit.v.allergy = 'ไม่แพ้';
+      else if (WN.allergyState(S.edit.v.allergy) !== 'yes') S.edit.v.allergy = '';
+      draftSave(); renderKeepFocus();
+    }
     else if (act === 'rowrefresh') { refreshRow(); }
     else if (act === 'resolve') { readForm(); resolveConflict(+b.getAttribute('data-i'), v); renderKeepFocus(); draftSave(); }
     else if (act === 'addstaff') {

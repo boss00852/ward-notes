@@ -12,7 +12,7 @@
   var MAIN = 'Main', STAFFS = 'Staffs', WARDS = 'Wards';
   var WARDS_HEADER = 'รายชื่อ wards ทั้งหมด';
   var STATUS_VALUES = ['in service', 'off service'];
-  var MAIN_HEADERS = ['สถานะ', 'หมายเหตุ', 'วันรับ consult', 'วันที่ผ่า', 'ward ที่อยู่', 'HN', 'ชื่อ', 'เพศ', 'อายุ', 'Diagnosis', 'Operation/Management', 'Anes', 'staff'];
+  var MAIN_HEADERS = ['สถานะ', 'หมายเหตุ', 'วันรับ consult', 'วันที่ผ่า', 'ward ที่อยู่', 'HN', 'ชื่อ', 'เพศ', 'อายุ', 'Diagnosis', 'Operation/Management', 'Anes', 'staff', 'U/D', 'แพ้ยา'];
   var TEXT_HEADERS = ['วันรับ consult', 'วันที่ผ่า', 'HN', 'อายุ'];
   var tabCache = {};
 

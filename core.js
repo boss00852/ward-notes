@@ -136,7 +136,7 @@
   }
   // ชื่อช่องภาษาไทย ใช้ในข้อความแจ้งเตือน
   var FIELD_LABELS = { status: 'สถานะ', note: 'หมายเหตุ', consultDate: 'วันรับเคส', opDate: 'วันที่ผ่า', ward: 'ward ที่อยู่', hn: 'HN',
-    name: 'ชื่อ', sex: 'เพศ', age: 'อายุ', dx: 'Diagnosis', op: 'Operation/Management', anes: 'Anes', staff: 'staff' };
+    name: 'ชื่อ', sex: 'เพศ', age: 'อายุ', dx: 'Diagnosis', op: 'Operation/Management', anes: 'Anes', staff: 'staff', ud: 'U/D', allergy: 'แพ้ยา' };
 
   // หัวคอลัมน์ -> key ของช่อง: ตรงตัวก่อน แล้วค่อยดูคำนำหน้า/คำสำคัญ (ชื่อหัวที่ผู้ใช้แก้เล็กน้อย เช่น
   // "หมายเหตุ/บันทึกเพิ่มเติม", "วันรับ / วัน consult" ยังจับคู่ได้) ช่อง hn/ชื่อ/เพศ/อายุ/สถานะ ต้องตรงตัวเท่านั้น
@@ -152,6 +152,8 @@
     if (n.indexOf('operation') === 0 || n === 'op') return 'op';
     if (n.indexOf('anes') === 0) return 'anes';
     if (n.indexOf('staff') === 0) return 'staff';
+    if (n === 'u/d' || n === 'ud' || n.indexOf('u/d ') === 0 || n.indexOf('โรคประจำตัว') === 0 || n.indexOf('underlying') === 0) return 'ud';
+    if (n.indexOf('แพ้ยา') >= 0 || n.indexOf('drug allerg') === 0 || n.indexOf('allerg') === 0) return 'allergy';
     return null;
   }
 
@@ -164,6 +166,14 @@
       seen[key] = true;
       return key;
     });
+  }
+
+  // สถานะแพ้ยาจากข้อความในช่อง: ว่าง = ยังไม่ถาม (ไม่ได้แปลว่าไม่แพ้), คำปฏิเสธ = ไม่แพ้, อย่างอื่น = แพ้
+  var NO_ALLERGY = /^(ไม่แพ้(ยา)?|ปฏิเสธ(การ|ประวัติ)?(การ)?(แพ้ยา)?|nkda|nka|no known (drug )?allerg(y|ies))$/i;
+  function allergyState(v) {
+    v = String(v == null ? '' : v).trim();
+    if (!v || v === '-') return 'unknown';
+    return NO_ALLERGY.test(v) ? 'none' : 'yes';
   }
 
   /* ---------- รายชื่อ ward / staff ---------- */
@@ -252,8 +262,8 @@
   }
 
   /* ---------- นำเข้าจากไฟล์เดิมทุกรูปแบบ -> โครง Main มาตรฐาน ---------- */
-  var MAIN_KEYS = ['status', 'note', 'consultDate', 'opDate', 'ward', 'hn', 'name', 'sex', 'age', 'dx', 'op', 'anes', 'staff'];
-  var MAX_EXTRA_COLS = 12; // มาตรฐาน 13 + คอลัมน์เสริมได้ไม่เกิน 12 = 25 (แอปอ่านถึงคอลัมน์ Z)
+  var MAIN_KEYS = ['status', 'note', 'consultDate', 'opDate', 'ward', 'hn', 'name', 'sex', 'age', 'dx', 'op', 'anes', 'staff', 'ud', 'allergy'];
+  var MAX_EXTRA_COLS = 11; // มาตรฐาน 15 + คอลัมน์เสริมได้ไม่เกิน 11 = 26 (แอปอ่านถึงคอลัมน์ Z)
 
   function cellStr(v) { return String(v == null ? '' : v).trim(); }
 
@@ -379,7 +389,7 @@
 
   return {
     Core: Core, noteStamp: noteStamp, parseNotes: parseNotes, formatNote: formatNote, buildNotes: buildNotes, appendNote: appendNote, sortNotes: sortNotes, HEADER_KEYS: HEADER_KEYS, FIELD_LABELS: FIELD_LABELS, headerKey: headerKey, CONTENT_KEYS: CONTENT_KEYS, OTHER_WARD: OTHER_WARD,
-    normHeader: normHeader, columnKeys: columnKeys, sameName: sameName, normalizeNames: normalizeNames,
+    normHeader: normHeader, columnKeys: columnKeys, sameName: sameName, allergyState: allergyState, normalizeNames: normalizeNames,
     normalizeWards: normalizeWards, checkWardName: checkWardName, checkStaffName: checkStaffName, dropStaffHeader: dropStaffHeader,
     wardUsage: wardUsage, matchIndexes: matchIndexes, extractSheetId: extractSheetId,
     setArchived: setArchived, rotationSummary: rotationSummary, a1: a1, colRuns: colRuns,
