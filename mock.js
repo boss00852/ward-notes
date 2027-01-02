@@ -119,11 +119,38 @@
   }
   function fail(status, message) { return reply(status, { error: { code: status, message: message } }); }
 
+  // Drive จำลอง: โฟลเดอร์ + ไฟล์รูป
+  var files = {};
+  function drive(method, url, body, raw) {
+    var m = /\/drive\/v3\/files(?:\/([^?]+))?(\?.*)?$/.exec(url), id = m[1], qs = m[2] || '';
+    if (method === 'GET' && id) {
+      if (!files[id]) return fail(404, 'File not found');
+      return Promise.resolve({ ok: true, status: 200, blob: function () { return Promise.resolve(files[id].blob); } });
+    }
+    if (method === 'GET') {
+      var q = decodeURIComponent((/[?&]q=([^&]+)/.exec(qs) || [])[1] || '');
+      var name = (/name='((?:\\.|[^'])*)'/.exec(q) || [])[1], parent = (/'([^']+)' in parents/.exec(q) || [])[1];
+      return reply(200, { files: Object.keys(files).filter(function (k) {
+        var f = files[k]; return !f.trashed && f.name === String(name).replace(/\\(.)/g, '$1') && f.parent === parent;
+      }).map(function (k) { return { id: k }; }) });
+    }
+    if (method === 'PATCH') { if (!files[id]) return fail(404, 'File not found'); files[id].trashed = !!body.trashed; return reply(200, { id: id }); }
+    var nid = 'file' + (++counter);
+    if (url.indexOf('/upload/') < 0) { files[nid] = { name: body.name, parent: body.parents[0], folder: true }; return reply(200, { id: nid }); }
+    return raw.text().then(function (text) {
+      var meta = JSON.parse(text.split('\r\n\r\n')[1].split('\r\n--')[0]);
+      var head = new TextEncoder().encode(text.slice(0, text.indexOf('image/jpeg\r\n\r\n') + 14)).length;
+      files[nid] = { name: meta.name, parent: meta.parents[0], blob: raw.slice(head, raw.size - '\r\n--wnphoto--'.length, 'image/jpeg') };
+      return reply(200, { id: nid });
+    });
+  }
+
   function fetchFn(url, init) {
     init = init || {};
     var method = init.method || 'GET';
-    var body = init.body ? JSON.parse(init.body) : undefined;
+    var body = typeof init.body === 'string' ? JSON.parse(init.body) : undefined;
     calls.push({ method: method, url: url, body: body });
+    if (url.indexOf('/drive/v3/files') >= 0) return drive(method, url, body, init.body);
     var path = url.slice(BASE.length), qs = '';
     var qi = path.indexOf('?');
     if (qi >= 0) { qs = path.slice(qi + 1); path = path.slice(0, qi); }
@@ -150,6 +177,7 @@
       if (!sh2) return fail(404, 'Requested entity was not found.');
       body.requests.forEach(function (rq) {
         if (rq.updateSpreadsheetProperties) { sh2.title = rq.updateSpreadsheetProperties.properties.title; return; }
+        if (rq.addSheet) { sh2.tabs.push({ title: rq.addSheet.properties.title, sheetId: 100 + sh2.tabs.length, rows: [] }); return; }
         var dim = rq.insertDimension || rq.deleteDimension;
         if (!dim) return; // รูปแบบ/validation ไม่จำลอง
         var t = sh2.tabs.filter(function (x) { return x.sheetId === dim.range.sheetId; })[0];
@@ -199,7 +227,8 @@
     removeItem: function (k) { delete mem[k]; }
   };
   if (opts.empty) delete mem.wn_registry;
-  var auth = { have: function () { return true; }, token: function () { return Promise.resolve('mock-token'); }, expire: function () {} };
+  var auth = { have: function () { return true; }, token: function () { return Promise.resolve('mock-token'); }, expire: function () {},
+    driveOn: function () { return true; }, haveDrive: function () { return true; }, enableDrive: function () { return Promise.resolve(); } };
 
-  return { fetch: fetchFn, auth: auth, storage: storage, store: store, calls: calls, SEED_ID: SEED_ID, LEGACY_ID: LEGACY_ID, IRREGULAR_ID: IRREGULAR_ID };
+  return { fetch: fetchFn, auth: auth, storage: storage, store: store, calls: calls, files: files, SEED_ID: SEED_ID, LEGACY_ID: LEGACY_ID, IRREGULAR_ID: IRREGULAR_ID };
 });

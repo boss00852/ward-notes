@@ -77,6 +77,12 @@
   var Core = { parseDate: parseDate, formatDMY: formatDMY, todayDMY: todayDMY, dateChange: dateChange, toISO: toISO, fromISO: fromISO, todayUTC: todayUTC, todayISO: todayISO, pod: pod };
 
   /* ---------- บันทึกรายวันในช่องหมายเหตุ ---------- */
+  // หัววันเวลาของบันทึกในรูปเดียวกันเสมอ ใช้จับคู่รูปกับบันทึก ("2/1/2027 8:05" = "02/01/2027 08:05")
+  function stampKey(s) {
+    var m = /^\s*(\S+)\s+(\d{1,2}):(\d{2})/.exec(String(s == null ? '' : s));
+    var d = m && parseDate(m[1]);
+    return d ? formatDMY(d) + ' ' + pad(+m[2]) + ':' + m[3] : String(s == null ? '' : s).trim();
+  }
   // เก็บในช่องเดียว เรียงเก่า -> ใหม่ แต่ละบันทึกขึ้นต้นด้วย "[d/m/yyyy HH:MM] " ข้อความก่อนบันทึกแรก = บันทึกเดิม (ไม่มีวันที่)
   var NOTE_HEAD = /^\[(\d{1,2}\/\d{1,2}\/\d{4}) (\d{1,2}:\d{2})\] ?(.*)$/;
   function noteStamp(now) { now = now || new Date(); return todayDMY(now) + ' ' + pad(now.getHours()) + ':' + pad(now.getMinutes()); }
@@ -389,7 +395,7 @@
 
   return {
     Core: Core, noteStamp: noteStamp, parseNotes: parseNotes, formatNote: formatNote, buildNotes: buildNotes, appendNote: appendNote, sortNotes: sortNotes, HEADER_KEYS: HEADER_KEYS, FIELD_LABELS: FIELD_LABELS, headerKey: headerKey, CONTENT_KEYS: CONTENT_KEYS, OTHER_WARD: OTHER_WARD,
-    normHeader: normHeader, columnKeys: columnKeys, sameName: sameName, allergyState: allergyState, normalizeNames: normalizeNames,
+    normHeader: normHeader, columnKeys: columnKeys, sameName: sameName, stampKey: stampKey, allergyState: allergyState, normalizeNames: normalizeNames,
     normalizeWards: normalizeWards, checkWardName: checkWardName, checkStaffName: checkStaffName, dropStaffHeader: dropStaffHeader,
     wardUsage: wardUsage, matchIndexes: matchIndexes, extractSheetId: extractSheetId,
     setArchived: setArchived, rotationSummary: rotationSummary, a1: a1, colRuns: colRuns,

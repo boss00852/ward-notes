@@ -240,6 +240,113 @@
     });
   }
 
+  /* ---------- รูปแนบ: ไฟล์อยู่ใน Drive ส่วนแท็บ Photos จับคู่ HN + หัววันเวลาของบันทึก ---------- */
+  var PHOTOS = 'Photos', PHOTO_HEADERS = ['HN', 'บันทึกเวลา', 'รหัสไฟล์', 'ชื่อไฟล์', 'อัปเมื่อ'];
+  var DRIVE_API = 'https://www.googleapis.com/drive/v3/files';
+  var DRIVE_UPLOAD = 'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id';
+  var FOLDER_MIME = 'application/vnd.google-apps.folder', PHOTO_ROOT = 'Ward Notes รูป';
+
+  function driveReq(method, url, body, type, retried) {
+    return env.auth.token().then(function (tok) {
+      var headers = { Authorization: 'Bearer ' + tok };
+      if (type) headers['Content-Type'] = type;
+      return env.fetch(url, { method: method, headers: headers, body: body });
+    }).then(function (r) {
+      if (r.status === 401 && !retried) { env.auth.expire(); return driveReq(method, url, body, type, true); }
+      if (!r.ok) {
+        return r.json().catch(function () { return {}; }).then(function (j) {
+          var m = (j && j.error && j.error.message) || '';
+          throw new Error('Google Drive ตอบผิดพลาด (' + r.status + ')' + (m ? ': ' + m : ''));
+        });
+      }
+      return r;
+    });
+  }
+  function driveJson(method, url, obj) {
+    return driveReq(method, url, obj === undefined ? undefined : JSON.stringify(obj), obj === undefined ? '' : 'application/json')
+      .then(function (r) { return r.json(); });
+  }
+  function ensureFolder(name, parent) {
+    var q = "name='" + String(name).replace(/\\/g, '\\\\').replace(/'/g, "\\'") + "' and mimeType='" + FOLDER_MIME + "' and trashed=false and '" + parent + "' in parents";
+    return driveJson('GET', DRIVE_API + '?fields=files(id)&q=' + rng(q)).then(function (res) {
+      if (res.files && res.files.length) return res.files[0].id;
+      return driveJson('POST', DRIVE_API + '?fields=id', { name: name, mimeType: FOLDER_MIME, parents: [parent] }).then(function (f) { return f.id; });
+    });
+  }
+  // null = ยังไม่มีแท็บ Photos
+  function readPhotos(sid) {
+    return batchGet(sid, [PHOTOS + '!A:E']).then(function (vr) {
+      return (vr[0] || []).map(function (r, i) {
+        return { row: i + 1, hn: cell(r[0]), stamp: cell(r[1]), id: cell(r[2]), name: cell(r[3]) };
+      }).slice(1).filter(function (x) { return x.id; });
+    }).catch(function (e) {
+      if (String(e.message).indexOf('ไม่พบแท็บ ' + PHOTOS) >= 0) return null;
+      throw e;
+    });
+  }
+  function loadPhotos(rotationId, hn) {
+    var sid = entryFor(rotationId).sheetId;
+    return readPhotos(sid).then(function (list) {
+      return (list || []).filter(function (x) { return x.hn === cell(hn); });
+    });
+  }
+  function ensurePhotosTab(sid) {
+    return readPhotos(sid).then(function (list) {
+      if (list !== null) return;
+      return structBatch(sid, [{ addSheet: { properties: { title: PHOTOS } } }])
+        .then(function () { return valuesBatchUpdate(sid, [{ range: PHOTOS + '!A1:E1', values: [PHOTO_HEADERS] }]); });
+    });
+  }
+  function addPhoto(rotationId, hn, stamp, blob) {
+    var e = entryFor(rotationId), sid = e.sheetId, now = new Date(env.now());
+    hn = cell(hn);
+    if (!hn) return Promise.reject(new Error('ใส่ HN ก่อนแนบรูป'));
+    var key = C.stampKey(stamp);
+    var name = (hn + '_' + key).replace(/[^0-9A-Za-zก-๙]+/g, '-') + '_' + env.now().toString(36) + Math.floor(Math.random() * 1296).toString(36) + '.jpg';
+    return ensurePhotosTab(sid)
+      .then(function () { return ensureFolder(PHOTO_ROOT, 'root'); })
+      .then(function (root) { return ensureFolder(e.name, root); })
+      .then(function (folder) {
+        var b = 'wnphoto';
+        var body = new Blob(['--' + b + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' + JSON.stringify({ name: name, parents: [folder] }) +
+          '\r\n--' + b + '\r\nContent-Type: image/jpeg\r\n\r\n', blob, '\r\n--' + b + '--']);
+        return driveReq('POST', DRIVE_UPLOAD, body, 'multipart/related; boundary=' + b).then(function (r) { return r.json(); });
+      })
+      .then(function (f) {
+        return req('POST', BASE + '/' + sid + '/values/' + rng(PHOTOS + '!A1') + ':append?valueInputOption=RAW&insertDataOption=INSERT_ROWS',
+          { values: [[hn, key, f.id, name, C.noteStamp(now)]] })
+          .then(function () { return { id: f.id, hn: hn, stamp: key, name: name }; })
+          .catch(function (err) { // จดลง sheet ไม่ได้: ไม่ทิ้งไฟล์ค้างใน Drive (กดส่งใหม่จะได้ไม่ซ้ำ)
+            return driveJson('PATCH', DRIVE_API + '/' + f.id, { trashed: true }).catch(function () {}).then(function () { throw err; });
+          });
+      });
+  }
+  function photoBlob(id) { return driveReq('GET', DRIVE_API + '/' + encodeURIComponent(id) + '?alt=media').then(function (r) { return r.blob(); }); }
+  // ลบ = ย้ายไฟล์ไปถังขยะของ Drive (กู้คืนได้) และล้างแถวใน Photos
+  function deletePhoto(rotationId, id) {
+    var sid = entryFor(rotationId).sheetId;
+    return driveJson('PATCH', DRIVE_API + '/' + encodeURIComponent(id), { trashed: true }).then(function () { return readPhotos(sid); }).then(function (list) {
+      return valuesBatchUpdate(sid, (list || []).filter(function (x) { return x.id === id; }).map(function (x) {
+        return { range: PHOTOS + '!A' + x.row + ':E' + x.row, values: [['', '', '', '', '']] };
+      }));
+    });
+  }
+  // แอปแก้ HN หรือวันเวลาของบันทึก -> ย้ายการจับคู่รูปตาม  stamps: { หัวเดิม: หัวใหม่ }
+  function relinkPhotos(rotationId, oldHn, newHn, stamps) {
+    var sid = entryFor(rotationId).sheetId;
+    oldHn = cell(oldHn); newHn = cell(newHn);
+    if (!oldHn || !newHn) return Promise.resolve();
+    return readPhotos(sid).then(function (list) {
+      var data = [];
+      (list || []).forEach(function (x) {
+        if (x.hn !== oldHn) return;
+        var s = (stamps || {})[C.stampKey(x.stamp)] || x.stamp;
+        if (newHn !== x.hn || s !== x.stamp) data.push({ range: PHOTOS + '!A' + x.row + ':B' + x.row, values: [[newHn, s]] });
+      });
+      return valuesBatchUpdate(sid, data);
+    });
+  }
+
   /* ---------- ward / staff ---------- */
   function addWard(name, rotationId) {
     var sid = entryFor(rotationId).sheetId;
@@ -531,7 +638,7 @@
   }
 
   var fns = {
-    loadAll: loadAll, loadRow: loadRow, savePatient: savePatient, addWard: addWard, addStaff: addStaff,
+    loadAll: loadAll, loadRow: loadRow, loadPhotos: loadPhotos, addPhoto: addPhoto, photoBlob: photoBlob, deletePhoto: deletePhoto, relinkPhotos: relinkPhotos, savePatient: savePatient, addWard: addWard, addStaff: addStaff,
     getWardUsage: getWardUsage, renameWard: renameWard, deleteWard: deleteWard,
     getStaffUsage: getStaffUsage, renameStaff: renameStaff, deleteStaff: deleteStaff,
     getRotations: getRotations, switchRotation: switchRotation, archiveRotation: archiveRotation,
