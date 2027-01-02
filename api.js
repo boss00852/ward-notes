@@ -126,15 +126,7 @@
       var width = 0;
       keys.forEach(function (k, i) { if (k) width = i + 1; });
       for (var r = 1; r < vals.length && width; r++) {
-        var row = vals[r], p = { row: r + 1 }, any = false;
-        for (var c = 0; c < width; c++) {
-          var k = keys[c];
-          if (!k) continue;
-          var v = cell(row[c]);
-          if (!v) continue;
-          p[k] = v;
-          if (C.CONTENT_KEYS.indexOf(k) >= 0) any = true;
-        }
+        var parsed = parseRow(keys, vals[r], r + 1), p = parsed.patient, any = parsed.any;
         if (any) out.patients.push(p);
       }
       out.wards = firstCol(vr[1] || []).slice(1).filter(Boolean);
@@ -144,8 +136,31 @@
     });
   }
 
+  function parseRow(keys, row, n) {
+    var p = { row: n }, any = false;
+    for (var c = 0; c < keys.length; c++) {
+      var k = keys[c];
+      if (!k) continue;
+      var v = cell(row[c]);
+      if (!v) continue;
+      p[k] = v;
+      if (C.CONTENT_KEYS.indexOf(k) >= 0) any = true;
+    }
+    return { patient: p, any: any };
+  }
+  // ค่าล่าสุดของคนไข้แถวเดียว (null = แถวว่างแล้ว)
+  function loadRow(rotationId, row) {
+    var sid = entryFor(rotationId).sheetId, n = Number(row);
+    if (!(n >= 2) || n !== Math.floor(n)) return Promise.reject(new Error('ไม่พบแถวนี้แล้ว กรุณารีเฟรชแล้วลองใหม่'));
+    return batchGet(sid, [MAIN + '!A1:Z1', MAIN + '!A' + n + ':Z' + n]).then(function (vr) {
+      var parsed = parseRow(C.columnKeys(vr[0][0] || []), (vr[1] && vr[1][0]) || [], n);
+      return parsed.any ? parsed.patient : null;
+    });
+  }
+
   /* ---------- บันทึกคนไข้ ---------- */
-  // payload: { rotationId, row (null = เพิ่มใหม่), expectHn, expectName, expectNote, fields, appendNote }
+  // payload: { rotationId, row (null = เพิ่มใหม่), expectHn, expectName, expectNote, expect, fields, appendNote }
+  // expect: ค่าเดิมของช่องที่แก้ (ตอนเปิดฟอร์ม) ถ้าใน sheet ไม่ใช่ค่านั้นแล้ว = มีคนอื่นแก้ ไม่เขียน และคืน error.conflicts
   function savePatient(payload) {
     var t0 = env.now();
     payload = payload || {};
@@ -171,11 +186,8 @@
       // หมายเหตุ: บันทึกใหม่ต่อท้ายค่าล่าสุดใน sheet ส่วนการแก้บันทึกเก่าต้องแน่ใจว่าช่องยังไม่ถูกแก้จากที่อื่น
       var editedNote = Object.prototype.hasOwnProperty.call(fields, 'note');
       var nowNote = cell(cur[keys.indexOf('note')]);
+      var typedNote = fields.note; // หมายเหตุที่แก้ ก่อนต่อบันทึกใหม่
       if (entry) fields.note = C.appendNote(editedNote ? fields.note : nowNote, entry);
-      if (editedNote && row !== null && payload.expectNote !== undefined && keys.indexOf('note') >= 0 &&
-        nowNote !== cell(payload.expectNote) && nowNote !== cell(fields.note)) {
-        throw new Error('ไม่ได้บันทึก: หมายเหตุใน sheet ถูกแก้จากที่อื่น คัดลอกข้อความที่แก้ไว้ แล้วกลับไปรีเฟรชก่อนแก้ใหม่');
-      }
       if (cell(fields.note).length > 50000) throw new Error('ไม่ได้บันทึก: หมายเหตุยาวเกิน 50,000 ตัวอักษรที่ช่องใน Sheets รับได้');
       var note = Object.prototype.hasOwnProperty.call(fields, 'note') ? fields.note : undefined;
       if (row !== null) {
@@ -185,6 +197,21 @@
           if (col < 0 || guards[k] === undefined) return;
           if (cell(cur[col]) !== cell(guards[k])) throw new Error('แถวใน sheet เปลี่ยนไปแล้ว กรุณารีเฟรชแล้วลองใหม่');
         });
+        var expect = Object.assign({}, payload.expect || {});
+        if (payload.expectNote !== undefined) expect.note = payload.expectNote;
+        var conflicts = [];
+        Object.keys(fields).forEach(function (k) {
+          var col = keys.indexOf(k);
+          // บันทึกใหม่อย่างเดียว (ไม่ได้แก้ของเก่า) ต่อท้ายค่าล่าสุดอยู่แล้ว ไม่ถือว่าชน
+          if (col < 0 || expect[k] === undefined || (k === 'note' && !editedNote)) return;
+          var now = cell(cur[col]);
+          if (now !== cell(expect[k]) && now !== cell(fields[k])) conflicts.push({ key: k, theirs: now, mine: cell(k === 'note' ? typedNote : fields[k]) });
+        });
+        if (conflicts.length) {
+          var err = new Error('ไม่ได้บันทึก: ' + conflicts.map(function (c) { return C.FIELD_LABELS[c.key] || c.key; }).join(', ') + ' ถูกแก้จากที่อื่น เลือกค่าที่จะใช้');
+          err.code = 'CONFLICT'; err.conflicts = conflicts;
+          throw err;
+        }
         var cols = [];
         keys.forEach(function (k, i) { if (k && Object.prototype.hasOwnProperty.call(fields, k)) cols.push(i); });
         var data = C.colRuns(cols).map(function (run) {
@@ -504,7 +531,7 @@
   }
 
   var fns = {
-    loadAll: loadAll, savePatient: savePatient, addWard: addWard, addStaff: addStaff,
+    loadAll: loadAll, loadRow: loadRow, savePatient: savePatient, addWard: addWard, addStaff: addStaff,
     getWardUsage: getWardUsage, renameWard: renameWard, deleteWard: deleteWard,
     getStaffUsage: getStaffUsage, renameStaff: renameStaff, deleteStaff: deleteStaff,
     getRotations: getRotations, switchRotation: switchRotation, archiveRotation: archiveRotation,
