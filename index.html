@@ -146,12 +146,12 @@ body.uploading #app{padding-bottom:110px}
 <div id="toast" class="toast hidden"></div>
 <div id="upbar" class="upbar hidden" role="status" aria-live="polite"></div>
 
-<script src="core.js?v=r35"></script>
-<script src="config.js?v=r35"></script>
-<script src="auth.js?v=r35"></script>
-<script src="api.js?v=r35"></script>
-<script src="queue.js?v=r35"></script>
-<script>if (/[?&]mock=1/.test(location.search)) document.write('<script src="mock.js?v=r35"><\/script>');</script>
+<script src="core.js?v=r36"></script>
+<script src="config.js?v=r36"></script>
+<script src="auth.js?v=r36"></script>
+<script src="api.js?v=r36"></script>
+<script src="queue.js?v=r36"></script>
+<script>if (/[?&]mock=1/.test(location.search)) document.write('<script src="mock.js?v=r36"><\/script>');</script>
 <script>
 (function () {
   var m = /[?&]mock=1/.test(location.search) ? WNMock.create() : null;
@@ -441,7 +441,9 @@ body.uploading #app{padding-bottom:110px}
       if (S.edit === e && S.view === 'form' && list.length) renderKeepFocus();
     }).catch(function (err) { e.photoErr = err.message; if (S.edit === e && S.view === 'form') renderKeepFocus(); });
   }
-  function thumb(id) { return '<button type="button" class="ph" data-act="photo" data-id="' + esc(id) + '"><img data-ph="' + esc(id) + '" alt="รูป"' + (photoUrls[id] ? ' src="' + photoUrls[id] + '"' : '') + '></button>'; }
+  var photoFail = {}; // รูปที่โหลดไม่ได้: ไม่ลองเองซ้ำ รอให้แตะ
+  function thumbNote(id) { return photoFail[id] ? 'แตะลองใหม่' : authHas('haveDrive') ? 'กำลังโหลด…' : 'แตะเพื่อโหลด'; }
+  function thumb(id) { return '<button type="button" class="ph" data-act="photo" data-id="' + esc(id) + '"><img data-ph="' + esc(id) + '" alt="รูป"' + (photoUrls[id] ? ' src="' + photoUrls[id] + '">' : '><span class="tag">' + thumbNote(id) + '</span>') + '</button>'; }
   function thumbs(list) { return list.length ? '<div class="phg">' + list.map(function (p) { return thumb(p.id); }).join('') + '</div>' : ''; }
   function entryKey(n) { var s = n.orig !== undefined ? n.orig : (n.date ? n.date + ' ' + n.time : ''); return s ? WN.stampKey(s) : ''; }
   function photosOf(key) { return (S.edit.photos || []).filter(function (p) { return key && WN.stampKey(p.stamp) === key; }); }
@@ -539,18 +541,39 @@ body.uploading #app{padding-bottom:110px}
   }
   // รูปเล็กที่ยังไม่มีข้อมูล: โหลดเฉพาะเมื่อมีสิทธิ์อยู่แล้ว (ไม่เปิดหน้าต่างลงชื่อเข้าใช้เอง)
   var photoLoading = {};
+  function fetchPhoto(id) { // ไม่รอเกิน 30 วินาที (คำขอที่ค้างหลังพับแอปจะได้ไม่ทำให้รูปว่างตลอด)
+    if (photoUrls[id]) return Promise.resolve(photoUrls[id]);
+    if (photoLoading[id]) return photoLoading[id];
+    var timer;
+    var slow = new Promise(function (resolve, reject) { timer = setTimeout(function () { reject(new Error('โหลดรูปนานเกินไป ตรวจสัญญาณเน็ต')); }, 30000); });
+    photoLoading[id] = Promise.race([call('photoBlob', id), slow]).then(function (b) {
+      delete photoFail[id]; photoUrls[id] = URL.createObjectURL(b); return photoUrls[id];
+    }).catch(function (err) { photoFail[id] = err.message; throw err; })
+      .finally(function () { clearTimeout(timer); delete photoLoading[id]; });
+    return photoLoading[id];
+  }
+  function paintThumb(id) {
+    Array.prototype.forEach.call(app.querySelectorAll('img[data-ph="' + id + '"]'), function (img) {
+      var tag = img.parentNode.querySelector('.tag');
+      if (photoUrls[id]) { img.src = photoUrls[id]; if (tag) tag.remove(); } else if (tag) tag.textContent = thumbNote(id);
+    });
+  }
   function fillPhotos() {
     if (!authHas('haveDrive')) return;
     Array.prototype.forEach.call(app.querySelectorAll('img[data-ph]:not([src])'), function (img) {
       var id = img.getAttribute('data-ph');
-      if (photoLoading[id]) return;
-      photoLoading[id] = true;
-      call('photoBlob', id).then(function (b) {
-        photoUrls[id] = URL.createObjectURL(b);
-        Array.prototype.forEach.call(app.querySelectorAll('img[data-ph="' + id + '"]'), function (x) { x.src = photoUrls[id]; });
-      }).catch(function () { var el = app.querySelector('img[data-ph="' + id + '"]'); if (el) el.parentNode.textContent = 'โหลดไม่ได้'; })
-        .then(function () { delete photoLoading[id]; });
+      if (photoFail[id] || photoLoading[id]) return;
+      fetchPhoto(id).then(function () { paintThumb(id); }, function (err) { paintThumb(id); toast(err.message); });
     });
+  }
+  function tapPhoto(id) { // มีรูปแล้ว = ดูเต็มจอ ยังไม่มี = ขอสิทธิ์/โหลดใหม่
+    if (photoUrls[id]) { openViewer(id); return; }
+    var go = function () {
+      delete photoFail[id]; paintThumb(id);
+      fetchPhoto(id).then(function () { paintThumb(id); if (S.view === 'form') fillPhotos(); }, function (err) { paintThumb(id); toast(err.message); });
+    };
+    if (authHas('haveDrive')) go();
+    else window.WNAuthState.enableDrive().then(go).catch(function (err) { toast(err.message); });
   }
   // ย่อรูปก่อนอัป (ด้านยาวไม่เกิน 2000px) การวาดใหม่ลบข้อมูลตำแหน่ง/กล้องที่ติดมากับไฟล์ออกด้วย
   function shrink(file) {
@@ -1389,7 +1412,7 @@ body.uploading #app{padding-bottom:110px}
       window.WNAuthState.enableDrive().then(function () { if (S.edit === ed) { readForm(); renderKeepFocus(); loadPhotos(); } toast('เปิดใช้การแนบรูปแล้ว'); })
         .catch(function (err) { ed.photoErr = err.message; if (S.edit === ed) { readForm(); renderKeepFocus(); } });
     }
-    else if (act === 'photo') { openViewer(id); }
+    else if (act === 'photo') { tapPhoto(id); }
     else if (act === 'phdrop') { readForm(); S.edit.pending.splice(+b.getAttribute('data-i'), 1); renderKeepFocus(); }
     else if (act === 'rowrefresh') { refreshRow(); }
     else if (act === 'resolve') { readForm(); resolveConflict(+b.getAttribute('data-i'), v); renderKeepFocus(); draftSave(); }
