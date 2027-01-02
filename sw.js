@@ -1,7 +1,7 @@
 // เก็บตัวหน้าจอแอปไว้ในเครื่อง (ไม่เก็บข้อมูลคนไข้ ข้อมูลมาจาก Google Sheets โดยตรง)
 // ออนไลน์: โหลดจากเครือข่ายก่อนแล้วอัปเดตแคช (ได้เวอร์ชันล่าสุดเสมอ) ออฟไลน์: ใช้ของในแคช
-var CACHE = 'wn-shell-v3';
-var SHELL = ['./', 'index.html', 'core.js', 'auth.js', 'api.js', 'config.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
+var CACHE = 'wn-shell-v4';
+var SHELL = ['./', 'index.html', 'core.js', 'auth.js', 'api.js', 'queue.js', 'config.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', function (e) {
   e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(SHELL.map(function (u) { return new Request(u, { cache: 'reload' }); })); }).then(function () { return self.skipWaiting(); }));

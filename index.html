@@ -78,6 +78,14 @@ h1{margin:0;font-size:24px;line-height:1.2;font-weight:700}
 .ph img:not([src]){visibility:hidden}
 .phx{position:absolute;top:2px;right:2px;width:28px;height:28px;border-radius:50%;border:0;background:rgba(0,0,0,.6);color:#fff;font-size:16px;line-height:1}
 .phadd{display:flex;align-items:center;justify-content:center;min-height:48px;border:1px dashed var(--field);border-radius:12px;font-weight:600;color:var(--accent-ink);background:none;width:100%;cursor:pointer}
+.upbar{position:fixed;left:12px;right:12px;bottom:calc(88px + env(safe-area-inset-bottom));max-width:456px;margin:0 auto;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px 14px;z-index:15;box-shadow:0 6px 18px rgba(0,0,0,.25);font-size:13px;line-height:1.5}
+.upbar .track{height:8px;border-radius:4px;background:var(--gray-bg);overflow:hidden;margin-top:6px}
+.upbar .fill{height:100%;background:var(--accent);transition:width .3s}
+.upbar .row{display:flex;gap:8px;margin-top:8px}
+.upbar .row button{flex:1;min-height:44px}
+body.uploading .toast{bottom:calc(210px + env(safe-area-inset-bottom))}
+body.uploading #app{padding-bottom:110px}
+.ph .tag{position:absolute;left:0;right:0;bottom:0;background:rgba(0,0,0,.65);color:#fff;font-size:11px;line-height:1.6;text-align:center}
 .viewer{position:fixed;inset:0;z-index:50;background:#000;display:flex;flex-direction:column}
 .viewer img{flex:1;min-height:0;width:100%;object-fit:contain}
 .viewer .vbar{display:flex;gap:10px;padding:12px 16px calc(12px + env(safe-area-inset-bottom))}
@@ -136,12 +144,14 @@ h1{margin:0;font-size:24px;line-height:1.2;font-weight:700}
 <body>
 <div id="app"></div>
 <div id="toast" class="toast hidden"></div>
+<div id="upbar" class="upbar hidden" role="status" aria-live="polite"></div>
 
-<script src="core.js?v=r33"></script>
-<script src="config.js?v=r33"></script>
-<script src="auth.js?v=r33"></script>
-<script src="api.js?v=r33"></script>
-<script>if (/[?&]mock=1/.test(location.search)) document.write('<script src="mock.js?v=r33"><\/script>');</script>
+<script src="core.js?v=r35"></script>
+<script src="config.js?v=r35"></script>
+<script src="auth.js?v=r35"></script>
+<script src="api.js?v=r35"></script>
+<script src="queue.js?v=r35"></script>
+<script>if (/[?&]mock=1/.test(location.search)) document.write('<script src="mock.js?v=r35"><\/script>');</script>
 <script>
 (function () {
   var m = /[?&]mock=1/.test(location.search) ? WNMock.create() : null;
@@ -149,7 +159,20 @@ h1{margin:0;font-size:24px;line-height:1.2;font-weight:700}
   window.WNAuthState = auth;
   window.WNServer = WNApi.createServer(m
     ? { core: WN, fetch: m.fetch, auth: auth, storage: m.storage, now: Date.now }
-    : { core: WN, fetch: window.fetch.bind(window), auth: auth, storage: window.localStorage, now: Date.now });
+    : { core: WN, fetch: window.fetch.bind(window), auth: auth, storage: window.localStorage, now: Date.now,
+      // อัปรูปด้วย XHR เพราะ fetch บอกความคืบหน้าของการส่งไม่ได้
+      upload: function (url, init, onProgress) {
+        return new Promise(function (resolve, reject) {
+          var x = new XMLHttpRequest();
+          x.open(init.method, url);
+          Object.keys(init.headers).forEach(function (k) { x.setRequestHeader(k, init.headers[k]); });
+          x.upload.onprogress = function (ev) { onProgress(ev.loaded); };
+          x.timeout = 180000;
+          x.onload = function () { resolve({ ok: x.status >= 200 && x.status < 300, status: x.status, json: function () { return Promise.resolve().then(function () { return JSON.parse(x.responseText); }); } }); };
+          x.onerror = x.ontimeout = function () { reject(new Error('เน็ตหลุดหรือช้าเกินไป')); };
+          x.send(init.body);
+        });
+      } });
   if (m) document.title += ' [ทดสอบ]';
 })();
 </script>
@@ -241,7 +264,7 @@ h1{margin:0;font-size:24px;line-height:1.2;font-weight:700}
   var DRAFT_KEY = 'wn_draft_v1', draftTimer = null;
   function draftSave() {
     if (S.view !== 'form' || !S.edit) return;
-    try { localStorage.setItem(DRAFT_KEY, JSON.stringify({ t: Date.now(), rotationId: S.rotationId, edit: S.edit }, function (k, v) { return k === 'pending' || k === 'photos' || k === 'uploading' || k === 'shrinking' ? undefined : v; })); } catch (e) { /* ignore */ }
+    try { localStorage.setItem(DRAFT_KEY, JSON.stringify({ t: Date.now(), rotationId: S.rotationId, edit: S.edit }, function (k, v) { return k === 'pending' || k === 'photos' || k === 'shrinking' ? undefined : v; })); } catch (e) { /* ignore */ }
   }
   function draftClear() { clearTimeout(draftTimer); try { localStorage.removeItem(DRAFT_KEY); } catch (e) { /* ignore */ } }
   function draftLoad() {
@@ -424,14 +447,76 @@ h1{margin:0;font-size:24px;line-height:1.2;font-weight:700}
   function photosOf(key) { return (S.edit.photos || []).filter(function (p) { return key && WN.stampKey(p.stamp) === key; }); }
   // จดสองครั้งในนาทีเดียวกัน: หัววันเวลาซ้ำ ให้รูปแสดงใต้รายการแรกรายการเดียว
   var shownKeys = {};
-  function takePhotos(key) { if (shownKeys[key]) return []; shownKeys[key] = 1; return photosOf(key); }
+  function takePhotos(key) { if (shownKeys[key]) return ''; shownKeys[key] = 1; return thumbs(photosOf(key)) + queuedThumbs(key); }
   function otherPhotos() {
     var keys = {};
     (S.edit.entries || []).forEach(function (n) { if (!n.removed && entryKey(n)) keys[entryKey(n)] = 1; });
     var list = (S.edit.photos || []).filter(function (p) { return !keys[WN.stampKey(p.stamp)]; });
     return list.length ? '<div class="f"><span>รูปอื่นๆ (ไม่ตรงกับบันทึกใด)</span>' + thumbs(list) + '</div>' : '';
   }
-  function waiting(list) { return list.filter(function (p) { return !p.stamp; }).length; }
+  /* ---------- คิวส่งรูป + แถบความคืบหน้า ---------- */
+  var isMock = /[?&]mock=1/.test(location.search);
+  var queue = WNQueue.create({
+    store: WNQueue.idbStore(isMock ? 'wn-queue-mock' : 'wn-queue'),
+    upload: function (x, onProgress) { return call('addPhoto', x.rotationId, x.hn, x.stamp, x.blob, { key: x.qid, resumed: x.resumed, onProgress: onProgress }); },
+    onChange: queueChanged
+  });
+  var upbar = document.getElementById('upbar'), upTimer = null, upKey = '', discardArmed = false;
+  function queuedFor(hn) { return queue.items().filter(function (x) { return x.rotationId === S.rotationId && x.hn === hn; }); }
+  function queueChanged(photo, item) {
+    var e = S.edit;
+    if (photo) {
+      if (item.url) photoUrls[photo.id] = item.url;
+      if (e && item.rotationId === S.rotationId && String(ident(e).hn || '') === item.hn) (e.photos || (e.photos = [])).push(photo);
+      if (!queue.items().length) toast('อัปรูปแล้ว');
+    }
+    drawBar();
+    // วาดหน้าคนไข้ใหม่เฉพาะเมื่อสถานะของรูปเปลี่ยน (ไม่ใช่ทุกครั้งที่เปอร์เซ็นต์ขยับ)
+    var key = queue.items().map(function (x) { return x.qid + x.status; }).join();
+    if (key !== upKey) { upKey = key; if (e && S.view === 'form') { readForm(); renderKeepFocus(); } }
+  }
+  function drawBar() {
+    var p = queue.progress();
+    document.body.classList.toggle('uploading', !!p);
+    upbar.classList.toggle('hidden', !p);
+    if (p && p.active && !upTimer) upTimer = setInterval(drawBar, 1000);
+    if ((!p || !p.active) && upTimer) { clearInterval(upTimer); upTimer = null; }
+    if (!p) { upbar.innerHTML = ''; return; }
+    var x = p.current, to = esc((x.patient || 'HN ' + x.hn) + ' · บันทึก ' + x.stamp);
+    var pct = Math.round(p.fraction * 100), h;
+    if (p.active) {
+      h = '<b>กำลังอัปรูป ' + Math.min(p.done + 1, p.total) + '/' + p.total + '</b>' +
+        (p.eta ? ' · เหลือประมาณ ' + (p.eta < 90 ? p.eta + ' วินาที' : Math.ceil(p.eta / 60) + ' นาที') : ' · กำลังคำนวณเวลา…') +
+        '<div>ไปที่: ' + to + '</div><div class="track"><div class="fill" style="width:' + Math.max(pct, 4) + '%"></div></div>' +
+        (p.unsaved ? '<div>อย่าเพิ่งปิดแอป (เก็บรูปลงเครื่องไม่ได้)</div>' : '');
+    } else {
+      h = '<b>' + (p.error ? 'อัปรูปไม่สำเร็จ ' : 'มีรูปค้างส่ง ') + p.left + ' รูป</b><div>ไปที่: ' + to + '</div>' +
+        (p.error ? '<div class="err">' + esc(p.error) + '</div>' : '') +
+        '<div class="row"><button type="button" class="btn sm" data-q="send">ส่งต่อ</button><button type="button" class="btn sm warn" data-q="drop">' + (discardArmed ? 'ยืนยันลบรูปที่ค้าง?' : 'ลบทิ้ง') + '</button></div>';
+    }
+    upbar.innerHTML = h;
+  }
+  function sendQueue() { // เรียกจากการแตะ: ขอสิทธิ์ใหม่ได้ถ้าหมดอายุ
+    if (authHas('haveDrive')) { queue.start(); return; }
+    window.WNAuthState.enableDrive().then(function () { queue.start(); }).catch(function (err) { toast(err.message); });
+  }
+  upbar.addEventListener('click', function (ev) {
+    var b = ev.target.closest('[data-q]');
+    if (!b) return;
+    if (b.getAttribute('data-q') === 'send') { discardArmed = false; sendQueue(); }
+    else if (!discardArmed) { discardArmed = true; drawBar(); }
+    else { discardArmed = false; queue.discard(); }
+  });
+  function queuedThumbs(key) {
+    var hn = String(ident(S.edit).hn || '');
+    var list = queuedFor(hn).filter(function (x) { return WN.stampKey(x.stamp) === key; });
+    if (!list.length) return '';
+    return '<div class="phg">' + list.map(function (x) {
+      if (!x.url) x.url = URL.createObjectURL(x.blob);
+      return '<div class="ph"><img src="' + x.url + '" alt="รูปที่รออัป"><span class="tag">' + (x.status === 'up' ? 'กำลังอัป' : x.status === 'error' ? 'ไม่สำเร็จ' : 'รอส่ง') + '</span></div>';
+    }).join('') + '</div>';
+  }
+
   function entryAdd(n, i) {
     if (!S.edit.row || !authHas('driveOn') || !entryKey(n)) return '';
     return '<label class="phadd" style="min-height:44px;margin-top:8px;font-size:14px">+ แนบรูป<input type="file" accept="image/*" multiple data-photo="' + i + '" style="position:absolute;width:1px;height:1px;opacity:0"></label>';
@@ -446,10 +531,9 @@ h1{margin:0;font-size:24px;line-height:1.2;font-weight:700}
     h += '<label class="phadd">แนบรูป<input type="file" accept="image/*" multiple data-photo="new" style="position:absolute;width:1px;height:1px;opacity:0"></label>';
     if (pend.length) {
       h += '<div class="phg">' + pend.map(function (p, i) {
-        return '<div class="ph"><img src="' + p.url + '" alt="รูปที่จะแนบ">' + (e.uploading ? '' : '<button type="button" class="phx" data-act="phdrop" data-i="' + i + '" aria-label="เอารูปนี้ออก">×</button>') + '</div>';
-      }).join('') + '</div><div class="sub">' + (e.uploading ? 'กำลังอัปรูป… เหลือ ' + pend.filter(function (p) { return p.stamp; }).length + ' รูป อย่าเพิ่งปิดแอป' : waiting(pend) ? waiting(pend) + ' รูป จะอัปเมื่อกดบันทึก' : '') + '</div>';
+        return '<div class="ph"><img src="' + p.url + '" alt="รูปที่จะแนบ"><button type="button" class="phx" data-act="phdrop" data-i="' + i + '" aria-label="เอารูปนี้ออก">×</button></div>';
+      }).join('') + '</div><div class="sub">' + pend.length + ' รูป จะอัปเมื่อกดบันทึก</div>';
     }
-    if (e.uploadError) h += '<div class="err">รูปยังไม่ได้อัป: ' + esc(e.uploadError) + ' <button type="button" class="btn sm" data-act="phretry">ส่งรูปอีกครั้ง</button></div>';
     if (e.photoErr) h += '<div class="err">โหลดรายการรูปไม่ได้: ' + esc(e.photoErr) + '</div>';
     return h;
   }
@@ -485,36 +569,22 @@ h1{margin:0;font-size:24px;line-height:1.2;font-weight:700}
     });
   }
   function addFiles(files, at) { // at = ลำดับบันทึกเก่าที่แนบรูปให้ (อัปทันที), '1' จากช่องรอบนี้ใช้ null
-    var e = S.edit, target = null;
+    var e = S.edit, target = null, rid = S.rotationId;
     if (at !== null) {
       var hn = String(ident(e).hn || '').trim(), key = entryKey(e.entries[at]);
       if (!hn) { toast('ใส่ HN แล้วกดบันทึกก่อนแนบรูป'); return; }
-      target = { stamp: key, hn: hn };
+      target = { rotationId: rid, stamp: key, hn: hn, patient: ident(e).name };
     }
     e.shrinking = (e.shrinking || 0) + 1;
     Promise.all(Array.prototype.map.call(files, shrink)).then(function (list) {
       e.shrinking--;
-      if (target) list.forEach(function (x) { x.stamp = target.stamp; x.hn = target.hn; });
+      if (target) { // บันทึกเก่า: เข้าคิวส่งเลย
+        queue.add(list.map(function (x) { return Object.assign({}, target, x); })).then(function () { queue.start(); });
+        return;
+      }
       e.pending = (e.pending || []).concat(list);
       if (S.edit === e && S.view === 'form') { readForm(); renderKeepFocus(); }
-      if (target && S.edit === e) { toast('กำลังอัปรูป…'); uploadPending(); }
     }).catch(function (err) { e.shrinking--; toast(err.message); });
-  }
-  function uploadPending() {
-    var e = S.edit, rid = S.rotationId;
-    if (!e.pending || e.uploading || !e.pending.some(function (p) { return p.stamp; })) return;
-    e.uploading = true; e.uploadError = '';
-    var show = function () { if (S.edit === e && S.view === 'form') { readForm(); renderKeepFocus(); } };
-    var next = function () {
-      var item = e.pending.filter(function (p) { return p.stamp; })[0];
-      if (!item) { e.uploading = false; toast('อัปรูปแล้ว'); show(); return; }
-      show();
-      call('addPhoto', rid, item.hn, item.stamp, item.blob).then(function (p) {
-        photoUrls[p.id] = item.url; e.pending.splice(e.pending.indexOf(item), 1); (e.photos || (e.photos = [])).push(p);
-        next();
-      }).catch(function (err) { e.uploading = false; e.uploadError = err.message; toast('อัปรูปไม่สำเร็จ'); show(); });
-    };
-    next();
   }
   var viewer = null;
   function closeViewer() { if (viewer) viewer.remove(); viewer = null; }
@@ -665,7 +735,7 @@ h1{margin:0;font-size:24px;line-height:1.2;font-weight:700}
         (e.editing[i] ? '' : nb('editnote', 'แก้ไข')) +
         (e.confirmDel === i ? nb('delnote', 'ยืนยันลบ?', 'warn') : nb('delnote', 'ลบ')) + '</div></div>' +
         (e.editing[i] ? noteWhen(i, n.date, n.time) + '<div class="f"><textarea data-n="' + i + '" class="grow" aria-label="แก้บันทึก ' + esc(head) + '">' + esc(n.text) + '</textarea></div>'
-          : '<div class="ntext">' + esc(n.text) + '</div>') + thumbs(takePhotos(entryKey(n))) + entryAdd(n, i) + '</div>';
+          : '<div class="ntext">' + esc(n.text) + '</div>') + takePhotos(entryKey(n)) + entryAdd(n, i) + '</div>';
     });
     return h + '</div></div>' + otherPhotos();
   }
@@ -857,9 +927,8 @@ h1{margin:0;font-size:24px;line-height:1.2;font-weight:700}
     if (badDates.length) { S.error = 'วันที่ไม่ถูกต้อง (' + badDates.join(', ') + ') พิมพ์แบบ 24/10/2026 หรือ 24/10/2569 หรือกด "ล้างให้ว่าง"'; render(); return; }
     var text = String(v.newNote || '').trim();
     var pend = e.pending || [];
-    if (e.uploading) { toast('รอให้อัปรูปเสร็จก่อน'); return; }
     if (pend.length && !String(v.hn).trim()) { S.error = 'ใส่ HN ก่อนแนบรูป'; render(); return; }
-    if (!text && waiting(pend)) text = '(รูป)';
+    if (!text && pend.length) text = '(รูป)';
     var stamp = '';
     if (text && e.customWhen) {
       var nd = Core.parseDate(v.newDate);
@@ -886,6 +955,7 @@ h1{margin:0;font-size:24px;line-height:1.2;font-weight:700}
     var oldHn = e.row ? ident(e).hn : '', newHn = String(v.hn).trim();
     var relink = oldHn && newHn && (anyMoved || oldHn !== newHn);
     var rid = S.rotationId;
+    if (relink && queuedFor(oldHn).length) { S.error = 'มีรูปของคนไข้คนนี้รออัปอยู่ ส่งให้เสร็จก่อนแก้ HN หรือวันเวลาของบันทึก'; render(); return; }
     var ts = performance.now(), srv = 0;
     call('savePatient', payload)
       .then(function (r) {
@@ -896,12 +966,11 @@ h1{margin:0;font-size:24px;line-height:1.2;font-weight:700}
         toast(r && r.mismatch ? 'บันทึกแล้ว แต่ค่าที่ Google ส่งกลับไม่ตรงกับที่พิมพ์ กรุณาตรวจใน Sheets' : 'บันทึกแล้ว');
         if (relink) call('relinkPhotos', rid, oldHn, newHn, moved).catch(function (err) { toast('ย้ายการจับคู่รูปไม่สำเร็จ: ' + err.message); });
         var row = (r && r.row) || e.row;
-        if (pend.length) { // ข้อความเข้าแล้ว เปิดคนไข้คนเดิมค้างไว้แล้วอัปรูป
+        if (pend.length) { // ข้อความเข้าแล้ว: ส่งรูปเข้าคิว เปิดคนไข้คนเดิมค้างไว้ให้เห็นความคืบหน้า
+          queue.add(pend.map(function (x) { return { rotationId: rid, hn: newHn, stamp: stamp, patient: String(v.name || '').trim(), blob: x.blob, url: x.url }; }))
+            .then(function () { queue.start(); });
           var y = S.scroll;
-          openForm(row); S.scroll = y;
-          pend.forEach(function (x) { if (!x.stamp) { x.stamp = stamp; x.hn = newHn; } else { x.stamp = moved[x.stamp] || x.stamp; x.hn = newHn || x.hn; } });
-          S.edit.pending = pend;
-          uploadPending(); return;
+          openForm(row); S.scroll = y; return;
         }
         S.view = 'list'; render(); window.scrollTo(0, S.scroll); })
       .catch(function (err) {
@@ -1321,8 +1390,7 @@ h1{margin:0;font-size:24px;line-height:1.2;font-weight:700}
         .catch(function (err) { ed.photoErr = err.message; if (S.edit === ed) { readForm(); renderKeepFocus(); } });
     }
     else if (act === 'photo') { openViewer(id); }
-    else if (act === 'phdrop') { readForm(); S.edit.pending.splice(+b.getAttribute('data-i'), 1); if (!S.edit.pending.length) S.edit.uploadError = ''; renderKeepFocus(); }
-    else if (act === 'phretry') { uploadPending(); }
+    else if (act === 'phdrop') { readForm(); S.edit.pending.splice(+b.getAttribute('data-i'), 1); renderKeepFocus(); }
     else if (act === 'rowrefresh') { refreshRow(); }
     else if (act === 'resolve') { readForm(); resolveConflict(+b.getAttribute('data-i'), v); renderKeepFocus(); draftSave(); }
     else if (act === 'addstaff') {
@@ -1343,6 +1411,8 @@ h1{margin:0;font-size:24px;line-height:1.2;font-weight:700}
     }
   });
 
+  // รูปค้างจากครั้งก่อน: มีสิทธิ์อยู่แล้วส่งต่อเลย ไม่มีก็รอให้กด "ส่งต่อ"
+  queue.load().then(function () { if (queue.items().length && authHas('haveDrive')) queue.start(); });
   S.draft = draftLoad();
   var cached = cacheLoad();
   if (cached) {

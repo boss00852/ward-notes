@@ -246,13 +246,14 @@
   var DRIVE_UPLOAD = 'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id';
   var FOLDER_MIME = 'application/vnd.google-apps.folder', PHOTO_ROOT = 'Ward Notes รูป';
 
-  function driveReq(method, url, body, type, retried) {
+  function driveReq(method, url, body, type, retried, onProgress) {
     return env.auth.token().then(function (tok) {
       var headers = { Authorization: 'Bearer ' + tok };
       if (type) headers['Content-Type'] = type;
-      return env.fetch(url, { method: method, headers: headers, body: body });
+      var init = { method: method, headers: headers, body: body };
+      return onProgress && env.upload ? env.upload(url, init, onProgress) : env.fetch(url, init);
     }).then(function (r) {
-      if (r.status === 401 && !retried) { env.auth.expire(); return driveReq(method, url, body, type, true); }
+      if (r.status === 401 && !retried) { env.auth.expire(); return driveReq(method, url, body, type, true, onProgress); }
       if (!r.ok) {
         return r.json().catch(function () { return {}; }).then(function (j) {
           var m = (j && j.error && j.error.message) || '';
@@ -297,29 +298,48 @@
         .then(function () { return valuesBatchUpdate(sid, [{ range: PHOTOS + '!A1:E1', values: [PHOTO_HEADERS] }]); });
     });
   }
-  function addPhoto(rotationId, hn, stamp, blob) {
+  // จำแท็บ/โฟลเดอร์ที่เตรียมแล้วไว้ในหน่วยความจำ (เก็บ promise: อัปพร้อมกันหลายใบจะไม่สร้างซ้ำ) พลาดแล้วลืม ให้เช็กใหม่
+  var ready = {};
+  function photoFolder(e) {
+    var key = e.sheetId + '|' + e.name;
+    if (!ready[key]) {
+      ready[key] = ensurePhotosTab(e.sheetId)
+        .then(function () { return ensureFolder(PHOTO_ROOT, 'root'); })
+        .then(function (root) { return ensureFolder(e.name, root); });
+      ready[key].catch(function () { delete ready[key]; });
+    }
+    return ready[key];
+  }
+  // opt: key = รหัสในคิว (ชื่อไฟล์คงที่), resumed = เคยส่งแล้วครั้งหนึ่ง ให้เช็กก่อนกันซ้ำ, onProgress(ไบต์ที่ส่งแล้ว)
+  function addPhoto(rotationId, hn, stamp, blob, opt) {
+    opt = opt || {};
     var e = entryFor(rotationId), sid = e.sheetId, now = new Date(env.now());
     hn = cell(hn);
     if (!hn) return Promise.reject(new Error('ใส่ HN ก่อนแนบรูป'));
     var key = C.stampKey(stamp);
-    var name = (hn + '_' + key).replace(/[^0-9A-Za-zก-๙]+/g, '-') + '_' + env.now().toString(36) + Math.floor(Math.random() * 1296).toString(36) + '.jpg';
-    return ensurePhotosTab(sid)
-      .then(function () { return ensureFolder(PHOTO_ROOT, 'root'); })
-      .then(function (root) { return ensureFolder(e.name, root); })
+    var name = (hn + '_' + key).replace(/[^0-9A-Za-zก-๙]+/g, '-') + '_' + (opt.key || env.now().toString(36) + Math.floor(Math.random() * 1296).toString(36)) + '.jpg';
+    if (opt.resumed) {
+      return readPhotos(sid).then(function (list) {
+        var had = (list || []).filter(function (x) { return x.name === name; })[0];
+        return had ? { id: had.id, hn: had.hn, stamp: had.stamp, name: had.name } : addPhoto(rotationId, hn, stamp, blob, { key: opt.key, onProgress: opt.onProgress });
+      });
+    }
+    return photoFolder(e)
       .then(function (folder) {
         var b = 'wnphoto';
         var body = new Blob(['--' + b + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' + JSON.stringify({ name: name, parents: [folder] }) +
           '\r\n--' + b + '\r\nContent-Type: image/jpeg\r\n\r\n', blob, '\r\n--' + b + '--']);
-        return driveReq('POST', DRIVE_UPLOAD, body, 'multipart/related; boundary=' + b).then(function (r) { return r.json(); });
+        return driveReq('POST', DRIVE_UPLOAD, body, 'multipart/related; boundary=' + b, false, opt.onProgress).then(function (r) { return r.json(); });
       })
       .then(function (f) {
         return req('POST', BASE + '/' + sid + '/values/' + rng(PHOTOS + '!A1') + ':append?valueInputOption=RAW&insertDataOption=INSERT_ROWS',
           { values: [[hn, key, f.id, name, C.noteStamp(now)]] })
           .then(function () { return { id: f.id, hn: hn, stamp: key, name: name }; })
           .catch(function (err) { // จดลง sheet ไม่ได้: ไม่ทิ้งไฟล์ค้างใน Drive (กดส่งใหม่จะได้ไม่ซ้ำ)
+            ready = {};
             return driveJson('PATCH', DRIVE_API + '/' + f.id, { trashed: true }).catch(function () {}).then(function () { throw err; });
           });
-      });
+      }).catch(function (err) { ready = {}; throw err; });
   }
   function photoBlob(id) { return driveReq('GET', DRIVE_API + '/' + encodeURIComponent(id) + '?alt=media').then(function (r) { return r.blob(); }); }
   // ลบ = ย้ายไฟล์ไปถังขยะของ Drive (กู้คืนได้) และล้างแถวใน Photos
