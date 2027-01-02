@@ -116,7 +116,10 @@ body.uploading #app{padding-bottom:110px}
 .err{color:var(--danger);font-size:14px;line-height:1.4}
 .toast{position:fixed;left:50%;bottom:calc(96px + env(safe-area-inset-bottom));transform:translateX(-50%);background:#17222A;color:#fff;padding:10px 16px;border-radius:12px;font-size:14px;z-index:20;max-width:90%}
 /* rotation */
-.rotchip{display:inline-flex;align-items:center;gap:4px;flex:0 1 auto;min-width:0;min-height:44px;padding:0 12px;border:1px solid var(--field);border-radius:22px;background:var(--accent-bg);color:var(--accent-ink);font-size:14px;font-weight:600}
+.rotchip{display:inline-flex;align-items:center;gap:4px;flex:0 1 auto;min-width:0;min-height:44px;padding:0 12px;border:0;position:relative;z-index:0;background:none;color:var(--accent-ink);font-size:14px;font-weight:600}
+/* กรอบที่มองเห็นสูง 36px ส่วนพื้นที่กดยังสูง 44px */
+.rotchip::before{content:'';position:absolute;inset:4px 0;z-index:-1;border:1px solid var(--field);border-radius:18px;background:var(--accent-bg)}
+.top .row.between .sub{margin-top:4px}
 .rotchip span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .rsec{padding:8px 16px 0;display:flex;flex-direction:column;gap:10px}
 .rsec h2{margin:12px 4px 0;font-size:15px;font-weight:600;color:var(--muted)}
@@ -149,12 +152,12 @@ body.uploading #app{padding-bottom:110px}
 <div id="toast" class="toast hidden"></div>
 <div id="upbar" class="upbar hidden" role="status" aria-live="polite"></div>
 
-<script src="core.js?v=r40"></script>
-<script src="config.js?v=r40"></script>
-<script src="auth.js?v=r40"></script>
-<script src="api.js?v=r40"></script>
-<script src="queue.js?v=r40"></script>
-<script>if (/[?&]mock=1/.test(location.search)) document.write('<script src="mock.js?v=r40"><\/script>');</script>
+<script src="core.js?v=r42"></script>
+<script src="config.js?v=r42"></script>
+<script src="auth.js?v=r42"></script>
+<script src="api.js?v=r42"></script>
+<script src="queue.js?v=r42"></script>
+<script>if (/[?&]mock=1/.test(location.search)) document.write('<script src="mock.js?v=r42"><\/script>');</script>
 <script>
 (function () {
   var m = /[?&]mock=1/.test(location.search) ? WNMock.create() : null;
@@ -217,10 +220,10 @@ body.uploading #app{padding-bottom:110px}
         throw err;
       });
   }
-  function toast(msg) {
+  function toast(msg, ms) {
     var t = document.getElementById('toast');
     t.textContent = msg; t.classList.remove('hidden');
-    clearTimeout(toast._t); toast._t = setTimeout(function () { t.classList.add('hidden'); }, 2200);
+    clearTimeout(toast._t); toast._t = setTimeout(function () { t.classList.add('hidden'); }, ms || 2200);
   }
   // วันที่/POD อยู่ใน core.html (มีเทสต์)
   var toISO = Core.toISO, fromISO = Core.fromISO, todayISO = Core.todayISO;
@@ -1536,15 +1539,17 @@ body.uploading #app{padding-bottom:110px}
     else if (d > want) { navIgnore = true; history.go(want - d); }
   }
   function endExit() { clearTimeout(exitTimer); exitTimer = null; }
-  function stepBack() {
+  // กลับไปจุดที่เพิ่งถอยออกมา: ห้าม pushState ตอนนี้ เพราะไม่มีการแตะจอ Chrome จะข้ามจุดนั้นแล้วปิดแอป
+  function navRestore() { navIgnore = true; history.forward(); }
+  function stepBack() { // คืน false = ยังอยู่หน้าเดิม
     if (viewer) { closeViewer(); return; }
     var btn = app.querySelector('[data-act="wmback"]') || app.querySelector('[data-act="back"]');
     if (!btn) return;
     var e = S.view === 'form' && S.edit;
     if (e) {
-      if (S.saving) { toast('กำลังบันทึก รอสักครู่'); return; }
+      if (S.saving) { toast('กำลังบันทึก รอสักครู่'); return false; }
       var unsaved = e.touched || e.noteDirty || (e.pending && e.pending.length);
-      if (unsaved && !(e.backAt && Date.now() - e.backAt < 3000)) { e.backAt = Date.now(); toast('ยังไม่ได้บันทึก กดย้อนกลับอีกครั้งเพื่อทิ้ง'); return; }
+      if (unsaved && !(e.backAt && Date.now() - e.backAt < 3000)) { e.backAt = Date.now(); toast('ยังไม่ได้บันทึก กดย้อนกลับอีกครั้งเพื่อทิ้ง'); return false; }
       e.leaveOk = true;
     }
     btn.click();
@@ -1557,11 +1562,11 @@ body.uploading #app{padding-bottom:110px}
       if (navLevel() === 0) {
         var d = navDepth();
         if (d > 0) { navIgnore = true; history.go(-d); }
-        toast('กดย้อนกลับอีกครั้งเพื่อออกจากแอป');
-        endExit(); exitTimer = setTimeout(function () { endExit(); navSync(); }, 2500);
+        toast('กดย้อนกลับอีกครั้งเพื่อออกจากแอป', 1000);
+        endExit(); exitTimer = setTimeout(function () { exitTimer = null; if (navDepth() === 0) navRestore(); }, 1000);
         return;
       }
-      stepBack(); setTimeout(navSync, 0);
+      if (stepBack() === false) navRestore(); else setTimeout(navSync, 0);
     });
   }
 
